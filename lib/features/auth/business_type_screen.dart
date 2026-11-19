@@ -37,6 +37,13 @@ class _BusinessTypeScreenState extends ConsumerState<BusinessTypeScreen> {
       description: 'Barcode scanning, inventory tracking, walk-in sales.',
       icon: Icons.storefront_rounded,
     ),
+    _BusinessOption(
+      type: 'samgyup',
+      label: 'Samgyup / Korean BBQ',
+      description:
+          'Floor plan home screen, unlimited packages, table timers and refills.',
+      icon: Icons.local_fire_department_rounded,
+    ),
   ];
 
   @override
@@ -70,8 +77,13 @@ class _BusinessTypeScreenState extends ConsumerState<BusinessTypeScreen> {
         _fullNameCtrl.text.trim();
     ref.read(pendingBusinessNameProvider.notifier).state =
         _businessNameCtrl.text.trim();
-    ref.read(pendingBusinessTypeProvider.notifier).state = _selectedType;
-
+    final isSamgyup = _selectedType == 'samgyup';
+    // Samgyup is stored as a restaurant business with dining_mode = 'samgyup'.
+    ref.read(pendingBusinessTypeProvider.notifier).state =
+        isSamgyup ? 'restaurant' : _selectedType;
+    ref.read(pendingDiningModeProvider.notifier).state =
+        isSamgyup ? 'samgyup' : 'standard';
+        
     if (!mounted) return;
 
     Navigator.push(

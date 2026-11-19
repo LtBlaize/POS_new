@@ -20,15 +20,37 @@ class _PlanPickerScreenState extends ConsumerState<PlanPickerScreen> {
   // Read once. _submit() clears pendingBusinessTypeProvider, and a
   // ref.watch would flip the wording back to retail mid-navigation.
   late final bool _isRestaurant;
+  late final bool _isSamgyup;
 
   @override
   void initState() {
     super.initState();
     _isRestaurant = ref.read(pendingBusinessTypeProvider) == 'restaurant';
+    _isSamgyup = ref.read(pendingDiningModeProvider) == 'samgyup';
   }
 
   // Utang is retail-only (hidden in restaurant mode). Display filter only.
-  List<_Feature> _forType(List<_Feature> f) =>
+  List<_Feature> _forType(List<_Feature> f) => _relabel(_filterForType(f));
+
+  List<_Feature> _relabel(List<_Feature> f) =>
+      !_isSamgyup
+          ? f
+          : [
+            for (final x in f)
+              switch (x.label) {
+                'Tables (up to 6, 1 room)' => const _Feature(
+                  'Tables (up to 60, 5 rooms)',
+                  true,
+                ),
+                'Kitchen display (1 station)' => const _Feature(
+                  'Kitchen display (up to 3 stations)',
+                  true,
+                ),
+                _ => x,
+              },
+          ];
+
+  List<_Feature> _filterForType(List<_Feature> f) =>
       _isRestaurant
           ? f.where((x) => x.label != 'Credits (utang)').toList()
           : f
@@ -70,6 +92,7 @@ class _PlanPickerScreenState extends ConsumerState<PlanPickerScreen> {
                 ref.read(pendingOwnerPinProvider) ??
                 (throw Exception('PIN missing')),
             selectedPlan: _selectedPlan,
+            diningMode: ref.read(pendingDiningModeProvider) ?? 'standard',
           );
 
       ref.read(pendingUserIdProvider.notifier).state = null;
@@ -77,6 +100,7 @@ class _PlanPickerScreenState extends ConsumerState<PlanPickerScreen> {
       ref.read(pendingFullNameProvider.notifier).state = null;
       ref.read(pendingBusinessNameProvider.notifier).state = null;
       ref.read(pendingBusinessTypeProvider.notifier).state = null;
+      ref.read(pendingDiningModeProvider.notifier).state = null;
       ref.read(pendingSelectedPlanProvider.notifier).state = 'growth';
 
       // FIX: MyApp's authStateProvider listener already fired once during
@@ -105,14 +129,17 @@ class _PlanPickerScreenState extends ConsumerState<PlanPickerScreen> {
   @override
   Widget build(BuildContext context) {
     final cards = <Widget>[
+      if (!_isSamgyup)
       _PlanCard(
         plan: 'starter',
         title: 'Starter',
         price: kStoreBuild ? '7-day free trial' : '₱499 / month',
         description:
-            _isRestaurant
-                ? '1 terminal, up to 2 staff — the essentials to get started.'
-                : '1 terminal, up to 2 staff — everything a growing tindahan needs.',
+            _isSamgyup
+                ? 'Full access free for 7 days. Up to 8 terminals, 60 tables, unlimited staff.'
+                : kStoreBuild
+                ? 'Full access free for 7 days. Up to 3 terminals, unlimited staff.'
+                : 'Full access free for 7 days, then \u20B1799/mo. Up to 3 terminals, unlimited staff.',
         features: _forType(const [
           _Feature('POS & orders', true),
           _Feature('Unlimited products', true),

@@ -166,7 +166,7 @@ class TenderedDisplay extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              const Text(
+              Text(
                 '₱',
                 style: TextStyle(
                   color: CheckoutTheme.textMid,
@@ -204,7 +204,7 @@ class TenderedDisplay extends StatelessWidget {
                     color: CheckoutTheme.elevated,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Text(
+                  child: Text(
                     'EXACT',
                     style: TextStyle(
                       fontSize: 10,

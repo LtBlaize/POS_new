@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+import 'features/pos/widgets/checkout/checkout_theme.dart';
 
 import 'config/app_router.dart';
 import 'core/providers/lan_orders_notifier.dart';
@@ -220,6 +221,8 @@ Future<void> main() async {
           : '/login';
 
   debugPrint('[Boot] savedRole: $savedRole  initialRoute: $initialRoute');
+
+  await CheckoutTheme.load();
 
   runApp(
     UncontrolledProviderScope(

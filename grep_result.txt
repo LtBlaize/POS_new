@@ -1,0 +1,261 @@
+﻿.\lib\core\models\cart_item.dart:6: enum DiscountType { percentage, fixed }
+.\lib\core\models\cart_item.dart:13: DiscountType discountType;
+.\lib\core\models\cart_item.dart:29: final String lineKind;
+.\lib\core\models\cart_item.dart:30: final String? guestPackageId;
+.\lib\core\models\cart_item.dart:37: this.discountType = DiscountType.fixed,
+.\lib\core\models\cart_item.dart:44: this.lineKind = 'item',
+.\lib\core\models\cart_item.dart:45: this.guestPackageId,
+.\lib\core\models\cart_item.dart:55: bool get isServiceLine => lineKind == 'package' || lineKind == 'overtime';
+.\lib\core\models\cart_item.dart:65: required String lineKind,
+.\lib\core\models\cart_item.dart:66: required String guestPackageId,
+.\lib\core\models\cart_item.dart:73: DiscountType discountType = DiscountType.fixed,
+.\lib\core\models\cart_item.dart:76: id: 'svc_${lineKind}_$guestPackageId',
+.\lib\core\models\cart_item.dart:86: discountType: discountType,
+.\lib\core\models\cart_item.dart:89: lineKind: lineKind,
+.\lib\core\models\cart_item.dart:90: guestPackageId: guestPackageId,
+.\lib\core\models\cart_item.dart:99: String? guestPackageId,
+.\lib\core\models\cart_item.dart:105: discountType: DiscountType.percentage,
+.\lib\core\models\cart_item.dart:106: lineKind: 'refill',
+.\lib\core\models\cart_item.dart:107: guestPackageId: guestPackageId,
+.\lib\core\models\cart_item.dart:115: discountType: discountType,
+.\lib\core\models\cart_item.dart:122: lineKind: lineKind,
+.\lib\core\models\cart_item.dart:123: guestPackageId: guestPackageId,
+.\lib\core\models\cart_item.dart:129: DiscountType? discountType,
+.\lib\core\models\cart_item.dart:137: discountType: discountType ?? this.discountType,
+.\lib\core\models\cart_item.dart:144: lineKind: lineKind,
+.\lib\core\models\cart_item.dart:145: guestPackageId: guestPackageId,
+.\lib\core\models\cart_item.dart:153: discountType: discountType,
+.\lib\core\models\cart_item.dart:160: lineKind: lineKind,
+.\lib\core\models\cart_item.dart:161: guestPackageId: guestPackageId,
+.\lib\core\models\cart_item.dart:164: static DiscountType discountTypeFromString(String? s) => DiscountType.values
+.\lib\core\models\cart_item.dart:165: .firstWhere((e) => e.name == s, orElse: () => DiscountType.fixed);
+.\lib\core\models\cart_item.dart:222: discountType: header.discountType,
+.\lib\core\models\cart_item.dart:243: discountType == DiscountType.percentage
+.\lib\core\models\cart_item.dart:258: 'discount_amount': discountAmount,
+.\lib\core\models\cart_item.dart:259: 'discount_type': discountType.name,
+.\lib\core\models\cart_item.dart:268: 'line_kind': lineKind,
+.\lib\core\models\cart_item.dart:269: 'guest_package_id': guestPackageId,
+.\lib\core\models\cart_item.dart:297: discountAmount: (m['discount_amount'] as num?)?.toDouble() ?? 0,
+.\lib\core\models\cart_item.dart:298: discountType: DiscountType.values.firstWhere(
+.\lib\core\models\cart_item.dart:299: (e) => e.name == m['discount_type'],
+.\lib\core\models\cart_item.dart:300: orElse: () => DiscountType.fixed,
+.\lib\core\models\cart_item.dart:305: lineKind: m['line_kind'] as String? ?? 'item',
+.\lib\core\models\cart_item.dart:306: guestPackageId: m['guest_package_id'] as String?,
+.\lib\core\models\cart_item.dart:329: if (i.isPromo || i.discountAmount != 0 || i.lineKind != 'item') {
+.\lib\core\models\order.dart:187: discountAmount: (map['discount_amount'] as num).toDouble(),
+.\lib\core\models\parked_order.dart:12: final DiscountType orderDiscountType;
+.\lib\core\models\parked_order.dart:22: this.orderDiscountType = DiscountType.fixed,
+.\lib\core\models\parked_order.dart:30: orderDiscountType == DiscountType.percentage
+.\lib\core\models\parked_order.dart:41: 'order_discount_amount': orderDiscountAmount,
+.\lib\core\models\parked_order.dart:42: 'order_discount_type': orderDiscountType.name,
+.\lib\core\models\parked_order.dart:56: (map['order_discount_amount'] as num?)?.toDouble() ?? 0,
+.\lib\core\models\parked_order.dart:57: orderDiscountType: DiscountType.values.firstWhere(
+.\lib\core\models\parked_order.dart:58: (e) => e.name == map['order_discount_type'],
+.\lib\core\models\parked_order.dart:59: orElse: () => DiscountType.fixed,
+.\lib\core\models\parked_order.dart:75: 'discount_amount': item.discountAmount,
+.\lib\core\models\parked_order.dart:76: 'discount_type': item.discountType.name,
+.\lib\core\models\parked_order.dart:90: discountAmount: (m['discount_amount'] as num?)?.toDouble() ?? 0,
+.\lib\core\models\parked_order.dart:91: discountType: DiscountType.values.firstWhere(
+.\lib\core\models\parked_order.dart:92: (e) => e.name == m['discount_type'],
+.\lib\core\models\parked_order.dart:93: orElse: () => DiscountType.fixed,
+.\lib\core\providers\cart_provider.dart:42: DiscountType orderDiscountType = DiscountType.fixed;
+.\lib\core\providers\cart_provider.dart:62: (map['order_discount_amount'] as num?)?.toDouble() ?? 0;
+.\lib\core\providers\cart_provider.dart:63: orderDiscountType = DiscountType.values.firstWhere(
+.\lib\core\providers\cart_provider.dart:64: (e) => e.name == map['order_discount_type'],
+.\lib\core\providers\cart_provider.dart:65: orElse: () => DiscountType.fixed,
+.\lib\core\providers\cart_provider.dart:97: 'order_discount_amount': orderDiscountAmount,
+.\lib\core\providers\cart_provider.dart:98: 'order_discount_type': orderDiscountType.name,
+.\lib\core\providers\cart_provider.dart:121: void applyOrderDiscount(double amount, DiscountType type) {
+.\lib\core\providers\cart_provider.dart:123: orderDiscountType = type;
+.\lib\core\providers\cart_provider.dart:135: DiscountType type, {
+.\lib\core\providers\cart_provider.dart:142: updated[index] = item.copyWith(discountAmount: amount, discountType: type);
+.\lib\core\providers\cart_provider.dart:164: orderDiscountType == DiscountType.percentage
+.\lib\core\providers\cart_provider.dart:309: orderDiscountType = DiscountType.fixed;
+.\lib\core\providers\cart_provider.dart:320: DiscountType orderDiscountType = DiscountType.fixed,
+.\lib\core\providers\cart_provider.dart:324: this.orderDiscountType = orderDiscountType;
+.\lib\core\providers\order_provider.dart:43: (row['line_kind'] as String? ?? 'item') == 'item',
+.\lib\core\providers\order_provider.dart:45: final kind = row['line_kind'] as String? ?? 'item';
+.\lib\core\providers\order_provider.dart:48: lineKind: kind,
+.\lib\core\providers\order_provider.dart:49: guestPackageId: row['guest_package_id'] as String? ?? '',
+.\lib\core\providers\order_provider.dart:55: discountAmount: (row['discount_amount'] as num?)?.toDouble() ?? 0,
+.\lib\core\providers\order_provider.dart:56: discountType: CartItem.discountTypeFromString(
+.\lib\core\providers\order_provider.dart:57: row['discount_type'] as String?,
+.\lib\core\providers\order_provider.dart:74: discountAmount: (row['discount_amount'] as num?)?.toDouble() ?? 0,
+.\lib\core\providers\order_provider.dart:75: discountType: CartItem.discountTypeFromString(
+.\lib\core\providers\order_provider.dart:76: row['discount_type'] as String?,
+.\lib\core\providers\order_provider.dart:91: lineKind: kind,
+.\lib\core\providers\order_provider.dart:92: guestPackageId: row['guest_package_id'] as String?,
+.\lib\core\providers\order_provider.dart:97: discountAmount: (row['discount_amount'] as num?)?.toDouble() ?? 0,
+.\lib\core\providers\order_provider.dart:98: discountType: CartItem.discountTypeFromString(
+.\lib\core\providers\order_provider.dart:99: row['discount_type'] as String?,
+.\lib\core\providers\order_provider.dart:459: 'discount_amount': discountAmount,
+.\lib\core\providers\order_provider.dart:576: 'discount_amount': discountAmount,
+.\lib\core\providers\order_provider.dart:1199: .select('tax_amount, discount_amount, subtotal, tip_amount')
+.\lib\core\providers\order_provider.dart:1206: (orderRow['discount_amount'] as num).toDouble();
+.\lib\core\providers\order_provider.dart:1219: 'discount_amount': newDiscount,
+.\lib\core\providers\order_provider.dart:1648: 'line_kind': i == 0 ? item.lineKind : 'item',
+.\lib\core\providers\order_provider.dart:1649: 'guest_package_id': i == 0 ? item.guestPackageId : null,
+.\lib\core\providers\order_provider.dart:1651: 'discount_amount': i == 0 ? item.discountAmount : 0,
+.\lib\core\providers\order_provider.dart:1652: 'discount_type': i == 0 ? item.discountType.name : 'fixed',
+.\lib\core\services\escpos_receipts.dart:135: final pct = item.discountType.name == 'percentage'
+.\lib\core\services\local_db_service.dart:256: if (!cols.contains('discount_amount')) {
+.\lib\core\services\local_db_service.dart:258: 'ALTER TABLE order_items ADD COLUMN discount_amount REAL NOT NULL DEFAULT 0',
+.\lib\core\services\local_db_service.dart:266: if (!cols.contains('discount_type')) {
+.\lib\core\services\local_db_service.dart:268: "ALTER TABLE order_items ADD COLUMN discount_type TEXT NOT NULL DEFAULT 'fixed'",
+.\lib\core\services\local_db_service.dart:271: if (!cols.contains('line_kind')) {
+.\lib\core\services\local_db_service.dart:273: "ALTER TABLE order_items ADD COLUMN line_kind TEXT NOT NULL DEFAULT 'item'",
+.\lib\core\services\local_db_service.dart:276: if (!cols.contains('guest_package_id')) {
+.\lib\core\services\local_db_service.dart:278: 'ALTER TABLE order_items ADD COLUMN guest_package_id TEXT',
+.\lib\core\services\local_db_service.dart:389: discount_amount REAL NOT NULL DEFAULT 0,
+.\lib\core\services\local_db_service.dart:546: order_discount_amount REAL NOT NULL DEFAULT 0,
+.\lib\core\services\local_db_service.dart:547: order_discount_type TEXT NOT NULL DEFAULT 'fixed',
+.\lib\core\services\local_db_service.dart:766: order_discount_amount REAL NOT NULL DEFAULT 0,
+.\lib\core\services\local_db_service.dart:767: order_discount_type TEXT NOT NULL DEFAULT 'fixed',
+.\lib\core\services\local_db_service.dart:1043: discount_amount REAL NOT NULL DEFAULT 0,
+.\lib\core\services\local_db_service.dart:1045: discount_type TEXT NOT NULL DEFAULT 'fixed',
+.\lib\core\services\local_db_service.dart:1053: send_to_kitchen, round, discount_amount, kitchen_status,
+.\lib\core\services\local_db_service.dart:1054: discount_type)
+.\lib\core\services\local_db_service.dart:1058: send_to_kitchen, round, discount_amount, kitchen_status,
+.\lib\core\services\local_db_service.dart:1059: discount_type
+.\lib\core\services\local_db_service.dart:1554: 'line_kind': item.lineKind,
+.\lib\core\services\local_db_service.dart:1555: 'guest_package_id': item.guestPackageId,
+.\lib\core\services\local_db_service.dart:1566: 'discount_amount': item.discountAmount,
+.\lib\core\services\local_db_service.dart:1567: 'discount_type': item.discountType.name,
+.\lib\core\services\local_db_service.dart:1589: 'discount_amount': item.discountAmount,
+.\lib\core\services\local_db_service.dart:1590: 'discount_type': item.discountType.name,
+.\lib\core\services\local_db_service.dart:1697: 'discount_amount': order.discountAmount,
+.\lib\core\services\local_db_service.dart:1739: 'discount_amount': order.discountAmount,
+.\lib\core\services\local_db_service.dart:1819: discount_amount = ?,
+.\lib\core\services\local_db_service.dart:2013: ((r['line_kind'] as String?) ?? 'item') == 'item',
+.\lib\core\services\local_db_service.dart:2015: final kind = (r['line_kind'] as String?) ?? 'item';
+.\lib\core\services\local_db_service.dart:2018: lineKind: kind,
+.\lib\core\services\local_db_service.dart:2019: guestPackageId: (r['guest_package_id'] as String?) ?? '',
+.\lib\core\services\local_db_service.dart:2025: discountAmount: (r['discount_amount'] as num?)?.toDouble() ?? 0,
+.\lib\core\services\local_db_service.dart:2026: discountType: CartItem.discountTypeFromString(
+.\lib\core\services\local_db_service.dart:2027: r['discount_type'] as String?,
+.\lib\core\services\local_db_service.dart:2044: discountAmount: (r['discount_amount'] as num?)?.toDouble() ?? 0,
+.\lib\core\services\local_db_service.dart:2045: discountType: CartItem.discountTypeFromString(
+.\lib\core\services\local_db_service.dart:2046: r['discount_type'] as String?,
+.\lib\core\services\local_db_service.dart:2070: lineKind: kind,
+.\lib\core\services\local_db_service.dart:2071: guestPackageId: r['guest_package_id'] as String?,
+.\lib\core\services\local_db_service.dart:2077: discountAmount: (r['discount_amount'] as num?)?.toDouble() ?? 0,
+.\lib\core\services\local_db_service.dart:2078: discountType: CartItem.discountTypeFromString(
+.\lib\core\services\local_db_service.dart:2079: r['discount_type'] as String?,
+.\lib\core\services\local_db_service.dart:2108: discountAmount: (row['discount_amount'] as num).toDouble(),
+.\lib\core\services\local_db_service.dart:2202: (orderRows.first['discount_amount'] as num).toDouble();
+.\lib\core\services\local_db_service.dart:2216: 'discount_amount': newDiscount,
+.\lib\core\services\parked_order_service.dart:72: required DiscountType orderDiscountType,
+.\lib\core\services\parked_order_service.dart:85: orderDiscountType: orderDiscountType,
+.\lib\core\services\parked_order_service.dart:121: orderDiscountType: parked.orderDiscountType,
+.\lib\core\services\receipt_service.dart:97: 'discount_amount': order.discountAmount,
+.\lib\core\services\samgyup_repository.dart:185: Future<Set<String>> overtimeGuestPackageIds(String orderId) async {
+.\lib\core\services\samgyup_repository.dart:188: "SELECT DISTINCT guest_package_id AS g FROM order_items "
+.\lib\core\services\samgyup_repository.dart:189: "WHERE order_id = ? AND line_kind = 'overtime' "
+.\lib\core\services\samgyup_repository.dart:190: "AND guest_package_id IS NOT NULL",
+.\lib\core\services\samgyup_service.dart:5: // row (line_kind package / overtime / refill).
+.\lib\core\services\samgyup_service.dart:154: lineKind: 'package',
+.\lib\core\services\samgyup_service.dart:155: guestPackageId: g.id,
+.\lib\core\services\samgyup_service.dart:629: final billed = await _repo.overtimeGuestPackageIds(orderId);
+.\lib\core\services\samgyup_service.dart:641: lineKind: 'overtime',
+.\lib\core\services\samgyup_service.dart:642: guestPackageId: g.id,
+.\lib\core\services\samgyup_service.dart:649: discountType:
+.\lib\core\services\samgyup_service.dart:650: waiveOvertime ? DiscountType.percentage : DiscountType.fixed,
+.\lib\core\services\samgyup_service.dart:701: await _repo.overtimeGuestPackageIds(orderId),
+.\lib\core\services\sync_queue_service.dart:725: .select('discount_amount, tip_amount, status, paid_at')
+.\lib\core\services\sync_queue_service.dart:730: final discount = (order['discount_amount'] as num).toDouble();
+.\lib\core\services\sync_queue_service.dart:796: 'discount_amount': discount,
+.\lib\core\services\sync_queue_service.dart:855: .select('tax_amount, discount_amount, subtotal, tip_amount')
+.\lib\core\services\sync_queue_service.dart:862: final newDiscount = (o['discount_amount'] as num).toDouble().clamp(
+.\lib\core\services\sync_queue_service.dart:872: 'discount_amount': newDiscount,
+.\lib\features\kitchen\kitchen_screen.dart:155: final k = r['line_kind'] as String? ?? 'item';
+.\lib\features\orders\orders_screen.dart:610: if (canVoid && !item.isPromo && item.lineKind == 'item') ...[
+.\lib\features\orders\orders_screen.dart:619: ] else if (canVoid && (item.isPromo || item.lineKind != 'item')) ...[
+.\lib\features\orders\orders_screen.dart:1606: orderDiscountType: DiscountType.fixed,
+.\lib\features\pos\dialogs\checkout_dialog.dart:686: .orderDiscountType ==
+.\lib\features\pos\dialogs\checkout_dialog.dart:687: DiscountType.percentage
+.\lib\features\pos\dialogs\checkout_dialog.dart:1704: ? notifier.orderDiscountType == DiscountType.percentage
+.\lib\features\pos\dialogs\checkout_dialog.dart:1720: .applyOrderDiscount(0, DiscountType.fixed),
+.\lib\features\pos\dialogs\checkout_dialog.dart:1750: DiscountType _type = DiscountType.percentage;
+.\lib\features\pos\dialogs\checkout_dialog.dart:1758: _type = notifier.orderDiscountType;
+.\lib\features\pos\dialogs\checkout_dialog.dart:1760: notifier.orderDiscountType == DiscountType.percentage ? 0 : 2,
+.\lib\features\pos\dialogs\checkout_dialog.dart:1787: if (_type == DiscountType.percentage && maxPct < 100 && value > maxPct) {
+.\lib\features\pos\dialogs\checkout_dialog.dart:1805: 'Apply ${_type == DiscountType.percentage ? '${value.toStringAsFixed(0)}%' : '₱${value.toStringAsFixed(2)}'} discount',
+.\lib\features\pos\dialogs\checkout_dialog.dart:1820: '${_type == DiscountType.percentage ? '${value.toStringAsFixed(0)}%' : '₱${value.toStringAsFixed(2)}'} off',
+.\lib\features\pos\dialogs\checkout_dialog.dart:1822: 'type': _type == DiscountType.percentage ? 'percentage' : 'fixed',
+.\lib\features\pos\dialogs\checkout_dialog.dart:1832: final isPercent = _type == DiscountType.percentage;
+.\lib\features\pos\dialogs\checkout_dialog.dart:1880: onTap: () => setState(() => _type = DiscountType.percentage),
+.\lib\features\pos\dialogs\checkout_dialog.dart:1886: onTap: () => setState(() => _type = DiscountType.fixed),
+.\lib\features\pos\dialogs\split_bill_dialog.dart:55: discountType: newSplits[0][idx].discountType,
+.\lib\features\pos\dialogs\split_bill_dialog.dart:90: discountType: src.discountType,
+.\lib\features\pos\dialogs\split_bill_dialog.dart:107: discountType: dst.discountType,
+.\lib\features\pos\dialogs\split_bill_dialog.dart:118: discountType: item.discountType,
+.\lib\features\pos\dialogs\split_bill_dialog.dart:255: final savedDiscountType = ref.read(cartProvider.notifier).orderDiscountType;
+.\lib\features\pos\dialogs\split_bill_dialog.dart:268: savedDiscountType == DiscountType.percentage
+.\lib\features\pos\dialogs\split_bill_dialog.dart:271: orderDiscountType: savedDiscountType,
+.\lib\features\pos\dialogs\split_bill_dialog.dart:292: orderDiscountType: savedDiscountType,
+.\lib\features\pos\widgets\checkout\order_summary.dart:77: item.discountType == DiscountType.percentage
+.\lib\features\pos\widgets\receipt\restaurant_receipt_view.dart:77: item.discountType.name == 'percentage'
+.\lib\features\pos\widgets\receipt\retail_receipt_view.dart:55: item.discountType.name == 'percentage'
+.\lib\features\pos\widgets\cart_panel.dart:449: ? (item.discountType == DiscountType.percentage
+.\lib\features\pos\widgets\cart_panel.dart:717: var type = item.discountType;
+.\lib\features\pos\widgets\cart_panel.dart:735: SegmentedButton<DiscountType>(
+.\lib\features\pos\widgets\cart_panel.dart:737: ButtonSegment(value: DiscountType.fixed, label: Text('₱')),
+.\lib\features\pos\widgets\cart_panel.dart:738: ButtonSegment(value: DiscountType.percentage, label: Text('%')),
+.\lib\features\pos\widgets\cart_panel.dart:749: labelText: type == DiscountType.percentage
+.\lib\features\pos\widgets\cart_panel.dart:761: item.product.id, 0, DiscountType.fixed,
+.\lib\features\pos\widgets\cart_panel.dart:771: .clamp(0, type == DiscountType.percentage ? 100 : gross)
+.\lib\features\pos\widgets\cart_panel.dart:782: '${type == DiscountType.percentage ? '${v.toStringAsFixed(0)}%' : '₱${v.toStringAsFixed(2)}'} off',
+.\lib\features\pos\widgets\cart_panel.dart:892: orderDiscountType: cartNotifier.orderDiscountType,
+.\lib\features\reports\widgets\daily_tab.dart:259: (report.totalTaxCollected > 0 || report.totalDiscount > 0))
+.\lib\features\reports\widgets\daily_tab.dart:270: if (!report.isFromCache && report.totalDiscount > 0)
+.\lib\features\reports\widgets\daily_tab.dart:632: report.discountByStaff.entries.toList()
+.\lib\features\reports\widgets\daily_tab.dart:634: final total = report.totalDiscount;
+.\lib\features\reports\widgets\daily_tab.dart:831: ? (report.totalDiscount /
+.\lib\features\reports\widgets\daily_tab.dart:832: (report.totalRevenue + report.totalDiscount) *
+.\lib\features\reports\widgets\daily_tab.dart:853: value: report.totalDiscount,
+.\lib\features\reports\widgets\daily_tab.dart:877: value: report.totalDiscount,
+.\lib\features\reports\reports_providers.dart:78: final double totalDiscount;
+.\lib\features\reports\reports_providers.dart:79: final Map<String, double> discountByStaff;
+.\lib\features\reports\reports_providers.dart:101: this.totalDiscount = 0,
+.\lib\features\reports\reports_providers.dart:102: this.discountByStaff = const {},
+.\lib\features\reports\reports_providers.dart:122: totalDiscount: 0,
+.\lib\features\reports\reports_providers.dart:123: discountByStaff: {},
+.\lib\features\reports\reports_providers.dart:460: _kReportOrderColumns,
+.\lib\features\reports\reports_providers.dart:507: _kReportOrderColumns,
+.\lib\features\reports\reports_providers.dart:720: const _kReportOrderColumns =
+.\lib\features\reports\reports_providers.dart:797: double totalDiscount = 0;
+.\lib\features\reports\reports_providers.dart:799: final Map<String, double> discountByStaff = {};
+.\lib\features\reports\reports_providers.dart:855: final disc = _num(row['discount_amount']);
+.\lib\features\reports\reports_providers.dart:856: totalDiscount += disc;
+.\lib\features\reports\reports_providers.dart:863: discountByStaff[cashier] = (discountByStaff[cashier] ?? 0) + disc;
+.\lib\features\reports\reports_providers.dart:920: totalDiscount: totalDiscount,
+.\lib\features\reports\reports_providers.dart:921: discountByStaff: discountByStaff,
+.\lib\features\reports\reports_providers.dart:1034: double? totalDiscount,
+.\lib\features\reports\reports_providers.dart:1035: Map<String, double>? discountByStaff,
+.\lib\features\reports\reports_providers.dart:1053: totalDiscount: totalDiscount ?? this.totalDiscount,
+.\lib\features\reports\reports_providers.dart:1054: discountByStaff: discountByStaff ?? this.discountByStaff,
+.\lib\features\reports\report_excel_service.dart:984: _wd(sh, 3, 1, report.totalDiscount);
+.\lib\features\reports\report_excel_service.dart:997: report.discountByStaff.entries.toList()
+.\lib\features\tables\floor_plan_view.dart:337: orderDiscountType: DiscountType.fixed,
+.\test\core\models\cart_item_test.dart:110: discountType: DiscountType.fixed,
+.\test\core\models\cart_item_test.dart:121: discountType: DiscountType.fixed,
+.\test\core\models\cart_item_test.dart:130: discountType: DiscountType.fixed,
+.\test\core\models\cart_item_test.dart:142: discountType: DiscountType.percentage,
+.\test\core\models\cart_item_test.dart:152: discountType: DiscountType.percentage,
+.\test\core\models\cart_item_test.dart:163: discountType: DiscountType.percentage,
+.\test\core\models\cart_item_test.dart:172: discountType: DiscountType.percentage,
+.\test\core\models\cart_item_test.dart:191: discountType: DiscountType.fixed,
+.\test\core\models\cart_item_test.dart:201: discountType: DiscountType.percentage,
+.\test\core\models\cart_item_test.dart:211: discountType: DiscountType.fixed,
+.\test\core\models\cart_item_test.dart:224: discountType: DiscountType.percentage,
+.\test\core\models\cart_item_test.dart:271: discountType: DiscountType.fixed,
+.\test\core\models\cart_item_test.dart:281: expect(restored.discountType, equals(original.discountType));
+.\test\core\models\cart_item_test.dart:292: discountType: DiscountType.percentage,
+.\test\core\models\cart_item_test.dart:311: expect(restored.discountType, equals(DiscountType.percentage));
+.\test\core\models\cart_item_test.dart:323: discountType: DiscountType.fixed,
+.\test\core\models\cart_item_test.dart:330: test('fromParkedMap with missing discount_type defaults to fixed', () {
+.\test\core\models\cart_item_test.dart:333: ..remove('discount_type');
+.\test\core\models\cart_item_test.dart:336: expect(restored.discountType, equals(DiscountType.fixed));
+.\test\core\models\order_test.dart:23: 'discount_amount': 10.0,
+.\test\core\services\samgyup_migration_test.dart:213: discount_amount REAL NOT NULL DEFAULT 0,
+.\test\core\services\samgyup_migration_test.dart:215: discount_type TEXT NOT NULL DEFAULT 'fixed')

@@ -25,6 +25,10 @@ class CartItem {
   /// pending | preparing | ready | served (per round, set by the kitchen).
   final String kitchenStatus;
 
+  /// item | package | overtime | refill. Package/overtime are bill-only lines.
+  final String lineKind;
+  final String? guestPackageId;
+
   CartItem({
     required this.product,
     this.selectedVariant,
@@ -37,6 +41,8 @@ class CartItem {
     this.promoId,
     this.round = 1,
     this.kitchenStatus = 'pending',
+    this.lineKind = 'item',
+    this.guestPackageId,
   }) : costAtSale =
            costAtSale ??
            (selectedVariant?.costPrice != null && selectedVariant!.costPrice > 0
@@ -46,10 +52,60 @@ class CartItem {
   bool get isPromo => promoComponents != null;
 
   /// True if the kitchen has anything to cook for this line.
+  bool get isServiceLine => lineKind == 'package' || lineKind == 'overtime';
+
   bool get hasKitchenWork =>
-      isPromo
+      !isServiceLine &&
+      (isPromo
           ? promoComponents!.any((c) => c.sendToKitchen)
-          : product.sendToKitchen;
+          : product.sendToKitchen);
+
+  /// Package or overtime charge. Not a real product: no stock, never cooked.
+  factory CartItem.service({
+    required String lineKind,
+    required String guestPackageId,
+    required String name,
+    required double unitPrice,
+    required int quantity,
+    int round = 1,
+    String kitchenStatus = 'served',
+    double discountAmount = 0,
+    DiscountType discountType = DiscountType.fixed,
+  }) => CartItem(
+    product: Product(
+      id: 'svc_${lineKind}_$guestPackageId',
+      businessId: '',
+      name: name,
+      price: unitPrice,
+      sendToKitchen: false,
+      trackInventory: false,
+    ),
+    quantity: quantity,
+    costAtSale: 0,
+    discountAmount: discountAmount,
+    discountType: discountType,
+    round: round,
+    kitchenStatus: kitchenStatus,
+    lineKind: lineKind,
+    guestPackageId: guestPackageId,
+  );
+
+  /// Free refill under a package: normal line with a 100% discount, so
+  /// totals, receipts and readback give 0 while cost_at_sale still counts.
+  factory CartItem.refill({
+    required Product product,
+    ProductVariant? variant,
+    required int quantity,
+    String? guestPackageId,
+  }) => CartItem(
+    product: product,
+    selectedVariant: variant,
+    quantity: quantity,
+    discountAmount: 100,
+    discountType: DiscountType.percentage,
+    lineKind: 'refill',
+    guestPackageId: guestPackageId,
+  );
 
   CartItem withKitchenStatus(String s) => CartItem(
     product: product,
@@ -63,6 +119,30 @@ class CartItem {
     promoId: promoId,
     round: round,
     kitchenStatus: s,
+    lineKind: lineKind,
+    guestPackageId: guestPackageId,
+  );
+
+  CartItem copyWith({
+    int? quantity,
+    double? discountAmount,
+    DiscountType? discountType,
+    String? notes,
+    bool clearNotes = false,
+  }) => CartItem(
+    product: product,
+    selectedVariant: selectedVariant,
+    quantity: quantity ?? this.quantity,
+    discountAmount: discountAmount ?? this.discountAmount,
+    discountType: discountType ?? this.discountType,
+    costAtSale: costAtSale,
+    notes: clearNotes ? null : (notes ?? this.notes),
+    promoComponents: promoComponents,
+    promoId: promoId,
+    round: round,
+    kitchenStatus: kitchenStatus,
+    lineKind: lineKind,
+    guestPackageId: guestPackageId,
   );
 
   CartItem withRound(int r) => CartItem(
@@ -77,6 +157,8 @@ class CartItem {
     promoId: promoId,
     round: r,
     kitchenStatus: kitchenStatus,
+    lineKind: lineKind,
+    guestPackageId: guestPackageId,
   );
 
   static DiscountType discountTypeFromString(String? s) => DiscountType.values
@@ -183,6 +265,8 @@ class CartItem {
     'notes': notes,
     'promo_id': promoId,
     'promo_components': promoComponents?.map((c) => c.toParkedMap()).toList(),
+    'line_kind': lineKind,
+    'guest_package_id': guestPackageId,
   };
 
   factory CartItem.fromParkedMap(Map<String, dynamic> m) {
@@ -218,6 +302,8 @@ class CartItem {
       costAtSale: (m['cost_at_sale'] as num?)?.toDouble() ?? 0,
       notes: m['notes'] as String?,
       promoId: m['promo_id'] as String?,
+      lineKind: m['line_kind'] as String? ?? 'item',
+      guestPackageId: m['guest_package_id'] as String?,
       promoComponents:
           (m['promo_components'] as List?)
               ?.cast<Map<String, dynamic>>()
@@ -240,7 +326,7 @@ List<CartItem> mergeForReceipt(List<CartItem> items) {
   final seen = <String, int>{};
   for (final e in sorted) {
     final i = e.value;
-    if (i.isPromo || i.discountAmount != 0) {
+    if (i.isPromo || i.discountAmount != 0 || i.lineKind != 'item') {
       out.add(i);
       continue;
     }

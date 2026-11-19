@@ -139,17 +139,7 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
     if (index < 0) return;
     final updated = List<CartItem>.from(state);
     final item = state[index];
-    updated[index] = CartItem(
-      product: item.product,
-      selectedVariant: item.selectedVariant,
-      quantity: item.quantity,
-      discountAmount: amount,
-      discountType: type,
-      costAtSale: item.costAtSale,
-      notes: item.notes,
-      promoComponents: item.promoComponents,
-      promoId: item.promoId,
-    );
+    updated[index] = item.copyWith(discountAmount: amount, discountType: type);
     state = updated;
     _persist();
   }
@@ -159,17 +149,10 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
     if (index < 0) return;
     final updated = List<CartItem>.from(state);
     final item = state[index];
-    updated[index] = CartItem(
-      product: item.product,
-      selectedVariant: item.selectedVariant,
-      quantity: item.quantity,
-      discountAmount: item.discountAmount,
-      discountType: item.discountType,
-      costAtSale: item.costAtSale,
-      notes: notes?.trim().isEmpty == true ? null : notes?.trim(),
-      promoComponents: item.promoComponents,
-      promoId: item.promoId,
-    );
+    final cleaned = notes?.trim();
+    updated[index] = (cleaned == null || cleaned.isEmpty)
+        ? item.copyWith(clearNotes: true)
+        : item.copyWith(notes: cleaned);
     state = updated;
     _persist();
   }
@@ -211,17 +194,7 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
       }
 
       final updated = List<CartItem>.from(state);
-      updated[index] = CartItem(
-        product: current.product,
-        selectedVariant: current.selectedVariant,
-        quantity: current.quantity + 1,
-        discountAmount: current.discountAmount,
-        discountType: current.discountType,
-        costAtSale: current.costAtSale,
-        notes: current.notes,
-        promoComponents: current.promoComponents,
-        promoId: current.promoId,
-      );
+      updated[index] = current.copyWith(quantity: current.quantity + 1);
       state = updated;
     } else {
       state = [...state, CartItem(product: product, selectedVariant: variant)];
@@ -238,17 +211,7 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
       return;
     }
     final updated = List<CartItem>.from(state);
-    updated[index] = CartItem(
-      product: current.product,
-      selectedVariant: current.selectedVariant,
-      quantity: current.quantity - 1,
-      discountAmount: current.discountAmount,
-      discountType: current.discountType,
-      costAtSale: current.costAtSale,
-      notes: current.notes,
-      promoComponents: current.promoComponents,
-      promoId: current.promoId,
-    );
+    updated[index] = current.copyWith(quantity: current.quantity - 1);
     state = updated;
     _persist();
   }
@@ -291,16 +254,7 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
     if (index >= 0) {
       final current = state[index];
       final updated = List<CartItem>.from(state);
-      updated[index] = CartItem(
-        product: current.product,
-        quantity: current.quantity + 1,
-        discountAmount: current.discountAmount,
-        discountType: current.discountType,
-        costAtSale: current.costAtSale,
-        notes: current.notes,
-        promoComponents: current.promoComponents,
-        promoId: current.promoId,
-      );
+      updated[index] = current.copyWith(quantity: current.quantity + 1);
       state = updated;
     } else {
       state = [
@@ -334,16 +288,7 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
     if (index >= 0) {
       final cur = state[index];
       final updated = List<CartItem>.from(state);
-      updated[index] = CartItem(
-        product: cur.product,
-        quantity: cur.quantity + 1,
-        discountAmount: cur.discountAmount,
-        discountType: cur.discountType,
-        costAtSale: cur.costAtSale,
-        notes: cur.notes,
-        promoComponents: cur.promoComponents,
-        promoId: cur.promoId,
-      );
+      updated[index] = cur.copyWith(quantity: cur.quantity + 1);
       state = updated;
     } else {
       state = [

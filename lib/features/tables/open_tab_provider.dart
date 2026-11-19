@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/models/order.dart';
 
 class OpenTab {
   final String orderId;
@@ -16,6 +17,7 @@ class OpenTab {
     this.customerName,
     required this.existingTotal,
   });
+  String get displayNumber => formatOrderNumber(orderNumber);
 
   String get label =>
       tableName != null

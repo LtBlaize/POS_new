@@ -19,6 +19,9 @@ import 'image_storage_service.dart';
 import '../../features/auth/auth_provider.dart';
 
 import '../models/order.dart';
+import 'samgyup_sync_ops.dart';
+import 'sync_conflict_exception.dart';
+export 'sync_conflict_exception.dart';
 
 // ── Providers ─────────────────────────────────────────────────────────────────
 
@@ -66,6 +69,8 @@ bool isNetworkError(Object e) {
 }
 
 const int kMaxRetries = 5;
+
+
 
 // ── Service ───────────────────────────────────────────────────────────────────
 
@@ -222,6 +227,7 @@ class SyncQueueService {
       case 'delete_staff':
         return 'staff:$recordId';
       default:
+        if (isSamgyupOp(op)) return samgyupConflictKey(entry);
         return 'misc:$recordId';
     }
   }
@@ -249,6 +255,14 @@ class SyncQueueService {
           await _local.markQueueDead(id);
           await _refreshFailedCount();
           continue;
+        }
+
+        // Offline edit lost a version check: surface it in Settings, never overwrite.
+        if (e is SyncConflictException) {
+          await _local.incrementRetry(id, e.message);
+          await _local.markQueueDead(id);
+          await _refreshFailedCount();
+          break; // dead entry blocks later entries for this key on next flush
         }
 
         // Network down is not the entry's fault: don't burn a retry.
@@ -462,7 +476,6 @@ class SyncQueueService {
         }
 
       case 'void_order_item':
-        // Idempotency: skip if void record already exists
         final existingVoid =
             await _client
                 .from('void_order_items')
@@ -474,15 +487,19 @@ class SyncQueueService {
               Map<String, dynamic>.from(payload)
                 ..remove('track_inventory')
                 ..remove('current_stock')
-                ..remove('business_id');
-          await _client.from('void_order_items').insert(voidPayload);
+                ..remove('business_id')
+                ..remove('round');
 
           var find = _client
               .from('order_items')
               .select('id')
               .eq('order_id', payload['order_id'] as String)
               .eq('product_id', payload['product_id'] as String)
+              .eq('quantity', payload['quantity'] as num)
               .isFilter('promo_group_id', null);
+          if (payload['round'] != null) {
+            find = find.eq('round', payload['round'] as num);
+          }
           find =
               payload['variant_id'] != null
                   ? find.eq('variant_id', payload['variant_id'] as String)
@@ -494,8 +511,11 @@ class SyncQueueService {
                 .delete()
                 .eq('id', target['id'] as String);
           }
-          await _recomputeOrderTotals(payload['order_id'] as String);
+          await _client.from('void_order_items').insert(voidPayload);
         }
+        // Always recompute: covers a retry where the void row landed but
+        // the totals update didn't.
+        await _recomputeOrderTotals(payload['order_id'] as String);
 
       case 'upsert_credit_customer':
         await _client
@@ -661,6 +681,10 @@ class SyncQueueService {
             .eq('id', recordId);
 
       default:
+        if (isSamgyupOp(op)) {
+          await replaySamgyupOp(_client, op, recordId, payload, idemKey);
+          break;
+        }
         throw UnsupportedError('Unknown sync operation: $op');
     }
   }

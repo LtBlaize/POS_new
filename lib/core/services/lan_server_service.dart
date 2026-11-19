@@ -95,6 +95,9 @@ class LanServerService {
 
   bool get isRunning => _server != null;
 
+  /// Number of kitchen/LAN devices currently connected over WebSocket.
+  int get connectedClients => _clients.length;
+
   // Shared secret negotiated at pairing time and stored in SharedPreferences.
   // Kitchen devices read this from the pairing QR code or manual entry.
   static String? _posKey;

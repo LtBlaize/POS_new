@@ -1,0 +1,75 @@
+﻿lib\config\app_router.dart:121: // /pending is the dedicated boot-wait route. Always serves _PendingPosScreen
+lib\config\business_config.dart:20: final String kitchenMode; // 'single_device' | 'dedicated_device'
+lib\config\business_config.dart:37: this.kitchenMode = 'single_device',
+lib\config\business_config.dart:53: kitchenMode: m['kitchen_mode'] as String? ?? 'single_device',
+lib\config\business_config.dart:68: 'kitchen_mode': kitchenMode,
+lib\config\business_config.dart:82: String? kitchenMode,
+lib\config\business_config.dart:95: kitchenMode: kitchenMode ?? this.kitchenMode,
+lib\core\providers\lan_orders_notifier.dart:107: .read(kitchenAlertEngineProvider)
+lib\core\providers\lan_orders_notifier.dart:111: autoEnabled: true, // LAN mode only runs on a dedicated kitchen device
+lib\core\providers\lan_orders_notifier.dart:112: // Silent unless the business is set to dedicated-device mode.
+lib\core\providers\lan_orders_notifier.dart:114: (ref.read(businessConfigProvider)?.kitchenMode ??
+lib\core\providers\lan_orders_notifier.dart:115: 'dedicated_device') !=
+lib\core\providers\lan_orders_notifier.dart:116: 'single_device',
+lib\core\services\checkout_service.dart:197: .newOrderBlockReason(tid);
+lib\core\services\kitchen_alert_service.dart:7: import 'package:audioplayers/audioplayers.dart';
+lib\core\services\kitchen_alert_service.dart:33: class KitchenAlertService {
+lib\core\services\kitchen_alert_service.dart:34: AudioPlayer? _player; // created lazily so tests never touch the plugin
+lib\core\services\kitchen_alert_service.dart:41: Future<AudioPlayer> _ensurePlayer() async {
+lib\core\services\kitchen_alert_service.dart:44: player = AudioPlayer();
+lib\core\services\kitchen_alert_service.dart:88: debugPrint('[KitchenAlert] skipped: alert already playing');
+lib\core\services\kitchen_alert_service.dart:108: debugPrint('[KitchenAlert] playback failed: $e');
+lib\core\services\kitchen_alert_service.dart:129: debugPrint('[KitchenAlert] unexpected audio error: $e');
+lib\core\services\kitchen_alert_service.dart:167: final probe = AudioPlayer();
+lib\core\services\kitchen_alert_service.dart:256: final kitchenAlertServiceProvider = Provider<KitchenAlertService>((ref) {
+lib\core\services\kitchen_alert_service.dart:257: final s = KitchenAlertService();
+lib\core\services\kitchen_alert_service.dart:264: class KitchenAlertEngine {
+lib\core\services\kitchen_alert_service.dart:265: KitchenAlertEngine(this._ref);
+lib\core\services\kitchen_alert_service.dart:296: debugPrint('[KitchenAlert] seen-keys load failed: $e');
+lib\core\services\kitchen_alert_service.dart:305: debugPrint('[KitchenAlert] seen-keys save failed: $e');
+lib\core\services\kitchen_alert_service.dart:356: '[KitchenAlert] [$source] no alert for $key (not pending / no kitchen items)',
+lib\core\services\kitchen_alert_service.dart:362: '[KitchenAlert] [$source] startup baseline, no alert for old $key',
+lib\core\services\kitchen_alert_service.dart:374: '[KitchenAlert] [$source] duplicate snapshot ignored ($dupes known rounds)',
+lib\core\services\kitchen_alert_service.dart:382: '[KitchenAlert] [$source] $fresh new round(s), alerts disabled -> skipped',
+lib\core\services\kitchen_alert_service.dart:387: '[KitchenAlert] [$source] $fresh new kitchen round(s) -> playing alert',
+lib\core\services\kitchen_alert_service.dart:389: final warn = await _ref.read(kitchenAlertServiceProvider).play(settings);
+lib\core\services\kitchen_alert_service.dart:390: if (warn != null) debugPrint('[KitchenAlert] $warn');
+lib\core\services\kitchen_alert_service.dart:392: debugPrint('[KitchenAlert] engine error (ignored, order unaffected): $e');
+lib\core\services\kitchen_alert_service.dart:397: final kitchenAlertEngineProvider = Provider<KitchenAlertEngine>(
+lib\core\services\kitchen_alert_service.dart:398: (ref) => KitchenAlertEngine(ref),
+lib\core\services\kitchen_sound_settings.dart:38: /// null = auto (ON for a dedicated kitchen device, OFF on a single device).
+lib\core\services\kitchen_sound_settings.dart:94: debugPrint('[KitchenAlert] stored custom sound missing, ignoring');
+lib\core\services\kitchen_sound_settings.dart:116: debugPrint('[KitchenAlert] settings load failed, using defaults: $e');
+lib\core\services\kitchen_sound_settings.dart:131: debugPrint('[KitchenAlert] settings save failed: $e');
+lib\core\services\kitchen_sound_settings.dart:207: debugPrint('[KitchenAlert] restore defaults error: $e');
+lib\core\services\lan_client_service.dart:52: // Callbacks registered by LanOrdersNotifier
+lib\core\services\samgyup_service.dart:711: Future<String?> newOrderBlockReason(String tableId) async {
+lib\features\kitchen\kitchen_screen.dart:4: // Dedicated kitchen devices (DeviceRole.kitchen) use the LAN stream.
+lib\features\kitchen\kitchen_screen.dart:252: class PosKitchenAlertListener extends ConsumerWidget {
+lib\features\kitchen\kitchen_screen.dart:253: const PosKitchenAlertListener({super.key});
+lib\features\kitchen\kitchen_screen.dart:267: (ref.read(businessConfigProvider)?.kitchenMode ?? 'single_device') ==
+lib\features\kitchen\kitchen_screen.dart:268: 'single_device';
+lib\features\kitchen\kitchen_screen.dart:272: .read(kitchenAlertEngineProvider)
+lib\features\kitchen\kitchen_screen.dart:298: final kitchenMode =
+lib\features\kitchen\kitchen_screen.dart:299: ref.read(businessConfigProvider)?.kitchenMode ?? 'single_device';
+lib\features\kitchen\kitchen_screen.dart:300: return kitchenMode == 'single_device' || role == DeviceRole.pos;
+lib\features\kitchen\kitchen_screen.dart:307: ref.read(kitchenAlertEngineProvider).resetSession(); // startup baseline
+lib\features\kitchen\kitchen_screen.dart:394: //  - showLanBanner == true  -> dedicated kitchen device, LAN down: default ON
+lib\features\kitchen\kitchen_screen.dart:403: (ref.read(businessConfigProvider)?.kitchenMode ?? 'single_device') ==
+lib\features\kitchen\kitchen_screen.dart:404: 'single_device';
+lib\features\kitchen\kitchen_screen.dart:408: .read(kitchenAlertEngineProvider)
+lib\features\pos\pos_screen.dart:143: if (!locked && !hasKitchenTab) const PosKitchenAlertListener(),
+lib\features\settings\widgets\general_settings_section.dart:133: KitchenModeSelector(config: config),
+lib\features\settings\widgets\kitchen_settings_section.dart:9: class KitchenModeSelector extends StatelessWidget {
+lib\features\settings\widgets\kitchen_settings_section.dart:11: const KitchenModeSelector({super.key, required this.config});
+lib\features\settings\widgets\kitchen_settings_section.dart:16: children: [_KitchenModeCard(config: config), const KitchenSoundSection()],
+lib\features\settings\widgets\kitchen_settings_section.dart:20: class _KitchenModeCard extends ConsumerWidget {
+lib\features\settings\widgets\kitchen_settings_section.dart:22: const _KitchenModeCard({required this.config});
+lib\features\settings\widgets\kitchen_settings_section.dart:26: final isSingle = config.kitchenMode == 'single_device';
+lib\features\settings\widgets\kitchen_settings_section.dart:50: onTap: () => _save(ref, 'single_device'),
+lib\features\settings\widgets\kitchen_settings_section.dart:57: label: 'Dedicated device',
+lib\features\settings\widgets\kitchen_settings_section.dart:60: onTap: () => _save(ref, 'dedicated_device'),
+lib\features\settings\widgets\kitchen_settings_section.dart:109: .saveConfig(config.copyWith(kitchenMode: mode));
+lib\features\settings\widgets\kitchen_sound_section.dart:24: .read(kitchenAlertServiceProvider)
+lib\features\settings\widgets\kitchen_sound_section.dart:30: final r = await ref.read(kitchenAlertServiceProvider).importCustom();
+lib\features\settings\widgets\kitchen_sound_section.dart:83: ? 'Auto: ON for this dedicated kitchen device'

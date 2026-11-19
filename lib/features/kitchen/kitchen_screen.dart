@@ -27,6 +27,7 @@ import '../../core/services/local_db_service.dart';
 import '../../core/services/sync_queue_service.dart';
 import '../../core/models/product_variant.dart';
 import '../../core/services/kitchen_alert_service.dart';
+import '../../core/services/lan_server_service.dart';
 
 // ── Supabase kitchen orders provider ──────────────────────────────────────────
 //
@@ -148,7 +149,13 @@ class _KitchenDbNotifier extends AsyncNotifier<List<Order>> {
 
   Order _parseDbOrder(Map<String, dynamic> m) {
     final rawItems =
-        (m['order_items'] as List? ?? []).cast<Map<String, dynamic>>();
+        (m['order_items'] as List? ?? [])
+            .cast<Map<String, dynamic>>()
+            .where((r) {
+              final k = r['line_kind'] as String? ?? 'item';
+              return k != 'package' && k != 'overtime';
+            })
+            .toList();
 
     final items = CartItem.groupOrderItemRows<Map<String, dynamic>>(
       rawItems,
@@ -239,6 +246,40 @@ class _KitchenDbNotifier extends AsyncNotifier<List<Order>> {
 }
 
 // ── KitchenScreen ─────────────────────────────────────────────────────────────
+
+/// Mount once on the POS/admin device, outside the Kitchen screen, so new-order
+/// alerts sound on any screen. Same gating as _DbKitchenView.
+class PosKitchenAlertListener extends ConsumerWidget {
+  const PosKitchenAlertListener({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(deviceRoleProvider) == DeviceRole.kitchen) {
+      return const SizedBox.shrink();
+    }
+    ref.listen<AsyncValue<List<Order>>>(_kitchenOrdersFromDbProvider, (
+      _,
+      next,
+    ) {
+      final orders = next.valueOrNull;
+      if (orders == null) return;
+      final singleDevice =
+          (ref.read(businessConfigProvider)?.kitchenMode ?? 'single_device') ==
+          'single_device';
+      final kitchenLinked =
+          ref.read(lanServerServiceProvider).connectedClients > 0;
+      ref
+          .read(kitchenAlertEngineProvider)
+          .handleSnapshot(
+            orders,
+            source: 'db-global',
+            autoEnabled: singleDevice || kitchenLinked,
+            allowed: singleDevice || kitchenLinked,
+          );
+    });
+    return const SizedBox.shrink();
+  }
+}
 
 class KitchenScreen extends ConsumerStatefulWidget {
   const KitchenScreen({super.key});
@@ -361,13 +402,15 @@ class _DbKitchenView extends ConsumerWidget {
       final singleDevice =
           (ref.read(businessConfigProvider)?.kitchenMode ?? 'single_device') ==
           'single_device';
+      final kitchenLinked =
+          ref.read(lanServerServiceProvider).connectedClients > 0;
       ref
           .read(kitchenAlertEngineProvider)
           .handleSnapshot(
             orders,
             source: showLanBanner ? 'db-fallback' : 'db',
-            autoEnabled: showLanBanner,
-            allowed: showLanBanner || singleDevice,
+            autoEnabled: showLanBanner || singleDevice || kitchenLinked,
+            allowed: showLanBanner || singleDevice || kitchenLinked,
           );
     });
 
@@ -979,7 +1022,7 @@ class _KitchenOrderCardState extends ConsumerState<_KitchenOrderCard> {
             ],
           ),
           Text(
-            'Order #${order.orderNumber}',
+            'Order #${order.displayNumber}',
             style: const TextStyle(
               fontSize: 11,
               color: AppColors.textSecondary,

@@ -990,6 +990,21 @@ class ReportExcelService {
     );
     rateCell.value = FormulaCellValue('IFERROR(B4/(B5+B4)*100,0)');
 
+    // Breakdown (columns D:E, nothing below shifts)
+    _wh(sh, 2, 3, 'BREAKDOWN');
+    _ws(sh, 3, 3, 'Item Discounts');
+    _wd(sh, 3, 4, report.itemDiscountTotal);
+    _ws(sh, 4, 3, 'Order Discounts');
+    _wd(sh, 4, 4, report.orderDiscountTotal);
+    _ws(sh, 5, 3, 'Gross Sales');
+    _wd(sh, 5, 4, report.grossSales);
+    _ws(sh, 6, 3, 'Net Sales');
+    _wd(sh, 6, 4, report.netSales);
+    _ws(sh, 7, 3, 'Complimentary Qty');
+    _wd(sh, 7, 4, report.complimentaryQty.toDouble());
+    _ws(sh, 8, 3, 'Complimentary Value');
+    _wd(sh, 8, 4, report.complimentaryValue);
+
     // ── By cashier ─────────────────────────────────────────────────────────
     _wh(sh, 7, 0, 'BY CASHIER');
     _writeHeaders(sh, 8, ['Cashier', 'Total Discount', 'Share (%)']);
@@ -1031,6 +1046,19 @@ class ReportExcelService {
       _wd(sh, r, 6, discAmt);
       _ws(sh, r, 7, l.cashier);
     }
+
+    // Reconciliation vs summary (columns D:E, rows 10-11)
+    if (discounted.isNotEmpty) {
+      final first = detailStart + 3;
+      final last = detailStart + 2 + discounted.length;
+      _ws(sh, 9, 3, 'Detail Table Total');
+      _wf(sh, 9, 4, 'SUM(G$first:G$last)');
+    } else {
+      _ws(sh, 9, 3, 'Detail Table Total');
+      _wd(sh, 9, 4, 0);
+    }
+    _ws(sh, 10, 3, 'Not Itemised Below');
+    _wf(sh, 10, 4, 'B4-E10');
   }
 
   void _buildTaxReport(

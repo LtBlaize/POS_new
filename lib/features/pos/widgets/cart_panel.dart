@@ -12,6 +12,12 @@ import '../../tables/open_tab_provider.dart';
 import '../../tables/table_provider.dart';
 import '../../../core/services/checkout_service.dart';
 import '../../../core/config/access_enforcement_flag.dart';
+import '../../../core/models/cart_item.dart';
+import '../../../core/models/staff.dart';
+import '../../../core/providers/staff_provider.dart';
+import '../../../config/business_config.dart';
+import '../../auth/manager_override_dialog.dart';
+import '../../../core/services/audit_service.dart';
 
 class CartPanel extends ConsumerStatefulWidget {
   final FeatureManager featureManager;
@@ -29,6 +35,7 @@ class _CartPanelState extends ConsumerState<CartPanel> {
     final cartNotifier = ref.read(cartProvider.notifier);
     final hasKitchen = widget.featureManager.hasFeature('kitchen');
     final locked = kEnforceCoreAccess && !widget.featureManager.hasCoreAccess;
+    final allowDiscounts = ref.watch(businessConfigProvider)?.allowDiscounts ?? true;
     final total = ref.watch(cartProvider.notifier).grandTotal;
     final tabRaw = ref.watch(openTabProvider);
     final selectedTable = ref.watch(selectedTableProvider);
@@ -421,13 +428,39 @@ class _CartPanelState extends ConsumerState<CartPanel> {
                                     ],
                                   ),
                                 ),
-                                Text(
-                                  '₱${item.total.toStringAsFixed(0)}',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.textPrimary,
-                                  ),
+                                                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      '₱${item.total.toStringAsFixed(0)}',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                    if (!item.isPromo && allowDiscounts && !locked)
+                                      GestureDetector(
+                                        onTap: () => _showItemDiscountDialog(context, item),
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(top: 2),
+                                          child: Text(
+                                            item.discountAmount > 0
+                                                ? (item.discountType == DiscountType.percentage
+                                                    ? '-${item.discountAmount.toStringAsFixed(0)}%'
+                                                    : '-₱${item.discountAmount.toStringAsFixed(0)}')
+                                                : 'Discount',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              color: item.discountAmount > 0
+                                                  ? AppColors.danger
+                                                  : AppColors.primary,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ],
                             ),
@@ -470,7 +503,7 @@ class _CartPanelState extends ConsumerState<CartPanel> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Adding to ${tab.label} · Order #${tab.orderNumber} '
+                            'Adding to ${tab.label} · Order #${tab.displayNumber} '
                             '(₱${tab.existingTotal.toStringAsFixed(2)} so far)',
                             style: const TextStyle(
                               fontSize: 11,
@@ -669,6 +702,100 @@ class _StepBtn extends StatelessWidget {
 // ── Custom item dialog (lives on _CartPanelState) ─────────────────────────────
 
 extension _CartPanelDialogs on _CartPanelState {
+  Future<void> _showItemDiscountDialog(BuildContext context, CartItem item) async {
+    final active = ref.read(activeStaffProvider);
+    final isManager = active != null &&
+        (active.role == StaffRole.owner || active.role == StaffRole.manager);
+    if (!isManager) {
+      final approver = await requireManagerOverride(
+        context: context,
+        ref: ref,
+        action: 'Item discount: ${item.product.name}',
+      );
+      if (approver == null || !context.mounted) return;
+    }
+    var type = item.discountType;
+    final controller = TextEditingController(
+      text: item.discountAmount > 0
+          ? (item.discountAmount % 1 == 0
+              ? item.discountAmount.toStringAsFixed(0)
+              : item.discountAmount.toString())
+          : '',
+    );
+    final gross = item.effectivePrice * item.quantity;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Discount: ${item.product.name}',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SegmentedButton<DiscountType>(
+                segments: const [
+                  ButtonSegment(value: DiscountType.fixed, label: Text('₱')),
+                  ButtonSegment(value: DiscountType.percentage, label: Text('%')),
+                ],
+                selected: {type},
+                onSelectionChanged: (s) => setS(() => type = s.first),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: type == DiscountType.percentage
+                      ? 'Percent off (max 100)'
+                      : 'Amount off (max ₱${gross.toStringAsFixed(2)})',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            if (item.discountAmount > 0)
+              TextButton(
+                onPressed: () {
+                  ref.read(cartProvider.notifier).applyItemDiscount(
+                        item.product.id, 0, DiscountType.fixed,
+                        variantId: item.selectedVariant?.id);
+                  Navigator.pop(ctx);
+                },
+                child: const Text('Remove', style: TextStyle(color: AppColors.danger)),
+              ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                final v = (double.tryParse(controller.text.trim()) ?? 0)
+                    .clamp(0, type == DiscountType.percentage ? 100 : gross)
+                    .toDouble();
+                ref.read(cartProvider.notifier).applyItemDiscount(
+                      item.product.id, v, type,
+                      variantId: item.selectedVariant?.id);
+                if (v > 0) {
+                  ref.read(auditServiceProvider).log(
+                    actionType: AuditAction.discountApplied,
+                    entityType: 'cart',
+                    description:
+                        'Item discount on ${item.product.name}: '
+                        '${type == DiscountType.percentage ? '${v.toStringAsFixed(0)}%' : '₱${v.toStringAsFixed(2)}'} off',
+                    metadata: {
+                      'type': type.name,
+                      'value': v,
+                      'product_id': item.product.id,
+                    },
+                  );
+                }
+                Navigator.pop(ctx);
+              },
+              child: const Text('Apply'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
   Future<void> _addToTab(BuildContext context, OpenTab tab) async {
     final result = await ref
         .read(checkoutServiceProvider)
@@ -694,7 +821,7 @@ extension _CartPanelDialogs on _CartPanelState {
         content: Text(
           result.pendingSync
               ? 'Saved offline — Round ${result.round} will sync when you\'re back online'
-              : 'Added Round ${result.round} to ${tab.label} · Order #${tab.orderNumber}',
+              : 'Added Round ${result.round} to ${tab.label} · Order #${tab.displayNumber}',
         ),
         backgroundColor:
             result.pendingSync ? AppColors.warning : AppColors.success,

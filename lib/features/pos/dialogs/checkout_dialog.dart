@@ -376,11 +376,13 @@ class _CheckoutDialogState extends ConsumerState<CheckoutDialog> {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: const Row(
+                
+              
+                content: Row(
                   children: [
-                    Icon(Icons.check_circle, color: Colors.white, size: 18),
-                    SizedBox(width: 8),
-                    Text('Payment confirmed!'),
+                    Icon(Icons.check_circle, color: CheckoutTheme.textHigh, size: 18),
+                    const SizedBox(width: 8),
+                    const Text('Payment confirmed!'),
                   ],
                 ),
                 backgroundColor: CheckoutTheme.mint,
@@ -427,9 +429,11 @@ class _CheckoutDialogState extends ConsumerState<CheckoutDialog> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        
+      
         content: Row(
           children: [
-            const Icon(Icons.error_outline, color: Colors.white, size: 18),
+            Icon(Icons.error_outline, color: CheckoutTheme.textHigh, size: 18),
             const SizedBox(width: 8),
             Expanded(child: Text(msg)),
           ],
@@ -889,7 +893,7 @@ class ChangeBreakdown extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Suggested Change',
             style: TextStyle(
               color: CheckoutTheme.textMid,
@@ -915,7 +919,7 @@ class ChangeBreakdown extends StatelessWidget {
                     ),
                     child: Text(
                       '${entry.value} × ₱${entry.key.toStringAsFixed(0)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: CheckoutTheme.textHigh,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -1007,7 +1011,7 @@ class _SplitPaymentSection extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: CheckoutTheme.border),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
@@ -1015,7 +1019,7 @@ class _SplitPaymentSection extends StatelessWidget {
                     size: 16,
                     color: CheckoutTheme.textMid,
                   ),
-                  SizedBox(width: 6),
+                  const SizedBox(width: 6),
                   Text(
                     'Add Payment Method',
                     style: TextStyle(
@@ -1078,7 +1082,7 @@ class _SplitPaymentSection extends StatelessWidget {
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    const Text(
+                    Text(
                       'Change (cash)',
                       style: TextStyle(
                         fontSize: 12,
@@ -1089,7 +1093,7 @@ class _SplitPaymentSection extends StatelessWidget {
                     const Spacer(),
                     Text(
                       '₱${breakdown.change.toStringAsFixed(2)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
                         color: CheckoutTheme.mint,
@@ -1158,7 +1162,7 @@ class _SplitLegRow extends StatelessWidget {
                       value: leg.method,
                       isDense: true,
                       isExpanded: true,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: CheckoutTheme.textHigh,
@@ -1194,19 +1198,19 @@ class _SplitLegRow extends StatelessWidget {
                     decimal: true,
                   ),
                   textAlign: TextAlign.right,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                     color: CheckoutTheme.textHigh,
                   ),
                   decoration: InputDecoration(
                     prefixText: '₱',
-                    prefixStyle: const TextStyle(
+                    prefixStyle: TextStyle(
                       fontSize: 13,
                       color: CheckoutTheme.textMid,
                     ),
                     hintText: '0.00',
-                    hintStyle: const TextStyle(color: CheckoutTheme.textLow),
+                    hintStyle:  TextStyle(color: CheckoutTheme.textLow),
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -1225,7 +1229,7 @@ class _SplitLegRow extends StatelessWidget {
                 const SizedBox(width: 4),
                 GestureDetector(
                   onTap: isBusy ? null : onRemove,
-                  child: const Padding(
+                  child:  Padding(
                     padding: EdgeInsets.all(6),
                     child: Icon(
                       Icons.close_rounded,
@@ -1243,13 +1247,13 @@ class _SplitLegRow extends StatelessWidget {
               controller: leg.refController,
               enabled: !isBusy,
               textCapitalization: TextCapitalization.characters,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 color: CheckoutTheme.textHigh,
               ),
               decoration: InputDecoration(
                 hintText: '${_label(leg.method)} reference number',
-                hintStyle: const TextStyle(
+                hintStyle: TextStyle(
                   fontSize: 12,
                   color: CheckoutTheme.textLow,
                 ),
@@ -1291,7 +1295,7 @@ class _CheckoutHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 18, 14, 18),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: CheckoutTheme.border)),
       ),
       child: Row(
@@ -1318,7 +1322,7 @@ class _CheckoutHeader extends StatelessWidget {
             children: [
               Text(
                 isRestaurant ? 'Restaurant Checkout' : 'Checkout',
-                style: const TextStyle(
+                style: TextStyle(
                   color: CheckoutTheme.textHigh,
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
@@ -1328,14 +1332,14 @@ class _CheckoutHeader extends StatelessWidget {
               if (tableNumber != null)
                 Text(
                   'Table $tableNumber',
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: CheckoutTheme.mint,
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
                   ),
                 )
               else
-                const Text(
+                Text(
                   'Ready to collect payment',
                   style: TextStyle(color: CheckoutTheme.textMid, fontSize: 11),
                 ),
@@ -1351,7 +1355,7 @@ class _CheckoutHeader extends StatelessWidget {
                 color: CheckoutTheme.elevated,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.close,
                 color: CheckoutTheme.textMid,
                 size: 16,
@@ -1378,11 +1382,11 @@ class _CustomerNameField extends StatelessWidget {
       enabled: !isBusy,
       maxLength: 40,
       textCapitalization: TextCapitalization.words,
-      style: const TextStyle(fontSize: 13, color: CheckoutTheme.textHigh),
+      style:  TextStyle(fontSize: 13, color: CheckoutTheme.textHigh),
       decoration: InputDecoration(
         hintText: 'Customer name (optional), e.g. Juan',
-        hintStyle: const TextStyle(fontSize: 12, color: CheckoutTheme.textLow),
-        prefixIcon: const Icon(
+        hintStyle:  TextStyle(fontSize: 12, color: CheckoutTheme.textLow),
+        prefixIcon: Icon(
           Icons.person_outline,
           size: 16,
           color: CheckoutTheme.textMid,
@@ -1414,11 +1418,11 @@ class _OrderNoteField extends StatelessWidget {
       maxLines: 2,
       minLines: 1,
       textCapitalization: TextCapitalization.sentences,
-      style: const TextStyle(fontSize: 13, color: CheckoutTheme.textHigh),
+      style:  TextStyle(fontSize: 13, color: CheckoutTheme.textHigh),
       decoration: InputDecoration(
         hintText: 'Order note (optional), e.g. extra bag, no onions',
-        hintStyle: const TextStyle(fontSize: 12, color: CheckoutTheme.textLow),
-        prefixIcon: const Icon(
+        hintStyle:  TextStyle(fontSize: 12, color: CheckoutTheme.textLow),
+        prefixIcon: Icon(
           Icons.sticky_note_2_outlined,
           size: 16,
           color: CheckoutTheme.textMid,
@@ -1444,14 +1448,14 @@ class _NoTableBanner extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      color: const Color(0xFFFFB547),
-      child: const Row(
+      color: CheckoutTheme.amber,
+      child: Row(
         children: [
-          Icon(Icons.table_restaurant_outlined, size: 13, color: Colors.white),
-          SizedBox(width: 6),
+          Icon(Icons.table_restaurant_outlined, size: 18, color: CheckoutTheme.onAmber),
+          const SizedBox(width: 6),
           Text(
             'No table selected — will be recorded as walk-in',
-            style: TextStyle(fontSize: 11, color: Colors.white),
+            style: TextStyle(fontSize: 14, color: CheckoutTheme.onAmber),
           ),
         ],
       ),
@@ -1522,11 +1526,12 @@ class _UtangButton extends ConsumerWidget {
                 if (checkoutResult.status == CheckoutStatus.error) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
+                    
                       content: Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.error_outline,
-                            color: Colors.white,
+                            color: CheckoutTheme.textHigh,
                             size: 16,
                           ),
                           const SizedBox(width: 8),
@@ -1568,6 +1573,8 @@ class _UtangButton extends ConsumerWidget {
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
+                          
+                        
                           content: Text(
                             'Order saved, but utang for ${result.customer.name} '
                             'was NOT recorded. Add it manually.',
@@ -1585,11 +1592,13 @@ class _UtangButton extends ConsumerWidget {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
+                      
+                    
                       content: Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.receipt_long_outlined,
-                            color: Colors.white,
+                            color: CheckoutTheme.textHigh,
                             size: 16,
                           ),
                           const SizedBox(width: 8),
@@ -1614,7 +1623,7 @@ class _UtangButton extends ConsumerWidget {
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: CheckoutTheme.rose.withValues(alpha: 0.3)),
         ),
-        child: const Row(
+        child:  Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
@@ -1709,14 +1718,14 @@ class _DiscountButtonState extends ConsumerState<_DiscountButton> {
                     () => ref
                         .read(cartProvider.notifier)
                         .applyOrderDiscount(0, DiscountType.fixed),
-                child: const Icon(
+                child: Icon(
                   Icons.close,
                   size: 15,
                   color: CheckoutTheme.rose,
                 ),
               )
             else
-              const Icon(
+              Icon(
                 Icons.chevron_right,
                 size: 16,
                 color: CheckoutTheme.textLow,
@@ -1827,7 +1836,7 @@ class _DiscountSheetState extends ConsumerState<_DiscountSheet> {
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
       child: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: CheckoutTheme.bg,
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
           border: Border(top: BorderSide(color: CheckoutTheme.border)),
@@ -1853,7 +1862,7 @@ class _DiscountSheetState extends ConsumerState<_DiscountSheet> {
               ),
             ),
             const SizedBox(height: 16),
-            const Text(
+            Text(
               'Add Discount',
               style: TextStyle(
                 color: CheckoutTheme.textHigh,
@@ -1901,7 +1910,7 @@ class _DiscountSheetState extends ConsumerState<_DiscountSheet> {
                             ),
                             child: Text(
                               '$pct%',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 color: CheckoutTheme.textMid,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -1921,36 +1930,36 @@ class _DiscountSheetState extends ConsumerState<_DiscountSheet> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 color: CheckoutTheme.textHigh,
                 fontSize: 18,
               ),
               decoration: InputDecoration(
                 prefixText: isPercent ? null : '₱ ',
                 suffixText: isPercent ? '%' : null,
-                prefixStyle: const TextStyle(
+                prefixStyle: TextStyle(
                   color: CheckoutTheme.textMid,
                   fontSize: 18,
                 ),
-                suffixStyle: const TextStyle(
+                suffixStyle: TextStyle(
                   color: CheckoutTheme.textMid,
                   fontSize: 18,
                 ),
                 hintText: isPercent ? '0' : '0.00',
-                hintStyle: const TextStyle(color: CheckoutTheme.textLow),
+                hintStyle:  TextStyle(color: CheckoutTheme.textLow),
                 filled: true,
                 fillColor: CheckoutTheme.card,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: CheckoutTheme.border),
+                  borderSide:  BorderSide(color: CheckoutTheme.border),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: CheckoutTheme.border),
+                  borderSide: BorderSide(color: CheckoutTheme.border),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(
+                  borderSide: BorderSide(
                     color: CheckoutTheme.mint,
                     width: 1.5,
                   ),
@@ -1969,7 +1978,7 @@ class _DiscountSheetState extends ConsumerState<_DiscountSheet> {
                   borderRadius: BorderRadius.circular(14),
                 ),
                 alignment: Alignment.center,
-                child: const Text(
+                child: Text(
                   'Apply Discount',
                   style: TextStyle(
                     color: CheckoutTheme.bg,
@@ -2193,14 +2202,14 @@ class _TipSection extends ConsumerWidget {
             if (hasTip)
               GestureDetector(
                 onTap: () => ref.read(cartProvider.notifier).setTip(0),
-                child: const Icon(
+                child: Icon(
                   Icons.close,
                   size: 15,
                   color: CheckoutTheme.mint,
                 ),
               )
             else
-              const Icon(
+              Icon(
                 Icons.chevron_right,
                 size: 16,
                 color: CheckoutTheme.textLow,
@@ -2282,7 +2291,7 @@ class _TipSheetState extends State<_TipSheet> {
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
       child: Container(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: CheckoutTheme.bg,
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
           border: Border(top: BorderSide(color: CheckoutTheme.border)),
@@ -2308,7 +2317,7 @@ class _TipSheetState extends State<_TipSheet> {
               ),
             ),
             const SizedBox(height: 16),
-            const Text(
+            Text(
               'Add Tip',
               style: TextStyle(
                 color: CheckoutTheme.textHigh,
@@ -2389,31 +2398,31 @@ class _TipSheetState extends State<_TipSheet> {
                 decimal: true,
               ),
               onChanged: (_) => setState(() => _selectedPreset = null),
-              style: const TextStyle(
+              style: TextStyle(
                 color: CheckoutTheme.textHigh,
                 fontSize: 18,
               ),
               decoration: InputDecoration(
                 prefixText: '₱ ',
-                prefixStyle: const TextStyle(
+                prefixStyle: TextStyle(
                   color: CheckoutTheme.textMid,
                   fontSize: 18,
                 ),
                 hintText: '0.00',
-                hintStyle: const TextStyle(color: CheckoutTheme.textLow),
+                hintStyle:  TextStyle(color: CheckoutTheme.textLow),
                 filled: true,
                 fillColor: CheckoutTheme.card,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: CheckoutTheme.border),
+                  borderSide:  BorderSide(color: CheckoutTheme.border),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: CheckoutTheme.border),
+                  borderSide:  BorderSide(color: CheckoutTheme.border),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(
+                  borderSide: BorderSide(
                     color: CheckoutTheme.mint,
                     width: 1.5,
                   ),
@@ -2432,7 +2441,7 @@ class _TipSheetState extends State<_TipSheet> {
                   borderRadius: BorderRadius.circular(14),
                 ),
                 alignment: Alignment.center,
-                child: const Text(
+                child: Text(
                   'Apply Tip',
                   style: TextStyle(
                     color: CheckoutTheme.bg,

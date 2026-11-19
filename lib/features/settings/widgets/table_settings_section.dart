@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../tables/table_provider.dart';
 import '../../tables/floor_plan_view.dart';
+import '../../../core/models/staff.dart';
+import '../../../core/providers/staff_provider.dart';
 import '../../../features/auth/auth_provider.dart';
 import '../../../shared/widgets/app_colors.dart';
 
@@ -272,6 +274,10 @@ class _TableChip extends ConsumerWidget {
   final TableEntry table;
   const _TableChip({required this.table});
 
+  /// Hiding a table is limited to owners and managers.
+  bool _canHideTables(StaffRole? role) =>
+      role == StaffRole.owner || role == StaffRole.manager;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isOccupied = table.status == TableStatus.occupied;
@@ -302,17 +308,30 @@ class _TableChip extends ConsumerWidget {
               color: isOccupied ? AppColors.danger : AppColors.textPrimary,
             ),
           ),
-          if (!isOccupied && table.uuid != null) ...[
+          if (!isOccupied &&
+              table.uuid != null &&
+              _canHideTables(ref.read(activeStaffProvider)?.role)) ...[
             const SizedBox(width: 6),
             GestureDetector(
               onTap: () async {
+                if (!_canHideTables(ref.read(activeStaffProvider)?.role)) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Only an owner or manager can hide tables.',
+                      ),
+                    ),
+                  );
+                  return;
+                }
                 final confirm = await showDialog<bool>(
                   context: context,
                   builder:
                       (_) => AlertDialog(
-                        title: const Text('Delete table?'),
+                        title: const Text('Hide table?'),
                         content: Text(
-                          '"${table.name}" will be removed permanently.',
+                          '"${table.name}" will be hidden from the table '
+                          'list. Past orders are not affected.',
                         ),
                         actions: [
                           TextButton(
@@ -322,7 +341,7 @@ class _TableChip extends ConsumerWidget {
                           TextButton(
                             onPressed: () => Navigator.pop(context, true),
                             child: const Text(
-                              'Delete',
+                              'Hide',
                               style: TextStyle(color: AppColors.danger),
                             ),
                           ),
@@ -330,9 +349,17 @@ class _TableChip extends ConsumerWidget {
                       ),
                 );
                 if (confirm == true && table.uuid != null) {
-                  await ref
+                  final error = await ref
                       .read(tableProvider.notifier)
                       .deleteTable(table.uuid!);
+                  if (error != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(error),
+                        backgroundColor: AppColors.danger,
+                      ),
+                    );
+                  }
                 }
               },
               child: const Icon(

@@ -36,4 +36,6 @@ class AppEvents {
   static const orderStatusChanged = 'order.status_changed';
   static const tableSeleced = 'table.selected';
   static const cartCleared = 'cart.cleared';
+  static const samgyupSessionChanged = 'samgyup.session_changed';
+  static const samgyupClockChanged = 'samgyup.clock_changed';
 }

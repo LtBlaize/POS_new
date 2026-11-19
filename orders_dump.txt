@@ -1,0 +1,4831 @@
+﻿
+===== lib\features\orders\orders_screen.dart =====
+
+// lib/features/orders/orders_screen.dart
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/models/order.dart';
+import '../../core/models/staff.dart';
+import '../../core/providers/order_provider.dart';
+import '../../core/providers/cart_provider.dart';
+import '../../core/providers/staff_provider.dart';
+import '../../core/services/feature_manager.dart';
+import '../../features/auth/auth_provider.dart';
+import '../../features/pos/dialogs/checkout_dialog.dart';
+import '../../features/tables/table_provider.dart';
+import '../../shared/widgets/app_colors.dart';
+import 'widgets/void_item_dialog.dart';
+import '../../core/models/cart_item.dart';
+import '../../core/services/receipt_service.dart';
+import '../../core/services/local_db_service.dart';
+import '../../core/services/thermal_print_service.dart';
+import '../../core/providers/app_context_provider.dart';
+import '../pos/pos_screen.dart' show posActiveIndexProvider;
+import '../tables/open_tab_provider.dart';
+import '../../core/services/audit_service.dart';
+import '../../core/services/samgyup_service.dart';
+
+class OrdersScreen extends ConsumerStatefulWidget {
+  final FeatureManager featureManager;
+  const OrdersScreen({super.key, required this.featureManager});
+
+  @override
+  ConsumerState<OrdersScreen> createState() => _OrdersScreenState();
+}
+
+class _OrdersScreenState extends ConsumerState<OrdersScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabs;
+  bool _allDates = false;
+  DateTime? _pickedDate; // null = today
+
+  bool get _restaurant => widget.featureManager.isRestaurantMode;
+  int get _tabCount => _restaurant ? 4 : 3;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(length: _tabCount, vsync: this);
+  }
+
+  @override
+  void didUpdateWidget(covariant OrdersScreen old) {
+    super.didUpdateWidget(old);
+    if (_tabs.length != _tabCount) {
+      _tabs.dispose();
+      _tabs = TabController(length: _tabCount, vsync: this);
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Today and "All" use the live stream; any other date is fetched.
+    final AsyncValue<List<Order>> ordersAsync =
+        (!_allDates && _pickedDate != null)
+            ? ref.watch(ordersForDayProvider(_pickedDate!))
+            : ref.watch(ordersStreamProvider);
+    final isNarrow = MediaQuery.sizeOf(context).width < 600;
+
+    return Scaffold(
+      backgroundColor: AppColors.surface,
+      appBar: AppBar(
+        title: const Text('Orders'),
+        backgroundColor: Colors.black87,
+        foregroundColor: Colors.white,
+        titleTextStyle: TextStyle(
+          fontSize: isNarrow ? 16 : 20,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+        bottom: TabBar(
+          controller: _tabs,
+          indicatorColor: Colors.white,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white54,
+          labelStyle: TextStyle(
+            fontSize: isNarrow ? 12 : 14,
+            fontWeight: FontWeight.w600,
+          ),
+          tabs: [
+            const Tab(text: 'All'),
+            if (_restaurant) const Tab(text: 'Open Tickets'),
+            const Tab(text: 'Active'),
+            const Tab(text: 'Completed'),
+          ],
+        ),
+      ),
+      body: Column(children: [
+        _buildDateBar(),
+        Expanded(child: ordersAsync.when(
+        skipLoadingOnReload: true,
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) {
+          final businessId = ref.read(activeBusinessIdProvider);
+          if (businessId != null) {
+            return FutureBuilder<List<Order>>(
+              future: ref.read(localDbServiceProvider).getOrders(businessId),
+              builder: (context, snap) {
+                final cached = snap.data ?? [];
+                if (cached.isNotEmpty) return _buildTabViews(cached);
+                return Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.cloud_off_outlined,
+                        size: 48,
+                        color: Colors.grey,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Error: $e',
+                        style: const TextStyle(
+                          color: Colors.grey,
+                          fontSize: 12,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        onPressed: () => ref.invalidate(ordersStreamProvider),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          }
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.cloud_off_outlined,
+                  size: 48,
+                  color: Colors.grey,
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Offline â€” no cached orders yet',
+                  style: TextStyle(color: Colors.grey),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton.icon(
+                  onPressed: () => ref.invalidate(ordersStreamProvider),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          );
+        },
+        data: (orders) => _buildTabViews(orders),
+        )),
+      ]),
+    );
+  }
+
+  DateTime get _day {
+    final n = DateTime.now();
+    return _pickedDate ?? DateTime(n.year, n.month, n.day);
+  }
+
+  String _fmtDate(DateTime d) => '${d.day}/${d.month}/${d.year}';
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _pickedDate ?? now,
+      firstDate: DateTime(now.year - 2),
+      lastDate: now,
+    );
+    if (d == null || !mounted) return;
+    final day = DateTime(d.year, d.month, d.day);
+    final today = DateTime(now.year, now.month, now.day);
+    setState(() {
+      _allDates = false;
+      _pickedDate = day == today ? null : day;
+    });
+  }
+
+  Widget _buildDateBar() {
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ChoiceChip(
+            label: const Text('Today'),
+            selected: !_allDates && _pickedDate == null,
+            onSelected: (_) => setState(() {
+              _allDates = false;
+              _pickedDate = null;
+            }),
+          ),
+          ChoiceChip(
+            avatar: const Icon(Icons.calendar_today, size: 14),
+            label: Text(
+              (!_allDates && _pickedDate != null)
+                  ? _fmtDate(_pickedDate!)
+                  : 'Pick date',
+            ),
+            selected: !_allDates && _pickedDate != null,
+            onSelected: (_) => _pickDate(),
+          ),
+          ChoiceChip(
+            label: const Text('All (last 30 days)'),
+            selected: _allDates,
+            onSelected: (_) => setState(() => _allDates = true),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Order> _applyDate(List<Order> all) {
+    if (_allDates) return all;
+    final d = _day;
+    return all.where((o) {
+      final t = o.createdAt.toLocal();
+      return t.year == d.year && t.month == d.month && t.day == d.day;
+    }).toList();
+  }
+
+  Widget _buildTabViews(List<Order> all) {
+    final orders = _applyDate(all);
+    final active = _filterActive(orders);
+    final completed = _filterCompleted(orders);
+    final open = orders.where((o) => o.isOpenTicket).toList();
+    final hiddenOpen = all.where((o) => o.isOpenTicket).length - open.length;
+    return TabBarView(
+      controller: _tabs,
+      children: [
+        _OrderList(orders: orders, featureManager: widget.featureManager),
+        if (_restaurant)
+          Column(
+            children: [
+              if (hiddenOpen > 0)
+                Material(
+                  color: const Color(0xFFFEF3C7),
+                  child: InkWell(
+                    onTap: () => setState(() => _allDates = true),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.info_outline, size: 16),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '$hiddenOpen open ticket(s) from other dates '
+                              'are hidden. Tap to show all dates.',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: _OrderList(
+                  orders: open,
+                  featureManager: widget.featureManager,
+                  emptyText: 'No open tickets.',
+                ),
+              ),
+            ],
+          ),
+        _OrderList(orders: active, featureManager: widget.featureManager),
+        _OrderList(orders: completed, featureManager: widget.featureManager),
+      ],
+    );
+  }
+
+  List<Order> _filterActive(List<Order> orders) =>
+      orders
+          .where(
+            (o) =>
+                o.status == OrderStatus.pending ||
+                o.status == OrderStatus.preparing ||
+                o.status == OrderStatus.ready ||
+                (o.status == OrderStatus.completed && o.paidAt == null),
+          )
+          .toList();
+
+  List<Order> _filterCompleted(List<Order> orders) =>
+      orders
+          .where(
+            (o) =>
+                (o.status == OrderStatus.completed && o.paidAt != null) ||
+                o.status == OrderStatus.cancelled,
+          )
+          .toList();
+}
+
+// â”€â”€ Order list â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _OrderList extends StatelessWidget {
+  final List<Order> orders;
+  final FeatureManager featureManager;
+  final String emptyText;
+  const _OrderList({
+    required this.orders,
+    required this.featureManager,
+    this.emptyText = 'No orders here.',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (orders.isEmpty) {
+      return Center(
+        child: Text(
+          emptyText,
+          style: const TextStyle(color: AppColors.textSecondary),
+        ),
+      );
+    }
+
+    final width = MediaQuery.sizeOf(context).width;
+
+    if (width >= 900) {
+      // Two columns, but each card sizes to its content. A fixed-aspect
+      // GridView clipped the footer (Pay Now) on orders with many items.
+      final rowCount = (orders.length + 1) ~/ 2;
+      Widget card(int i) => _OrderCard(
+        key: ValueKey('${orders[i].id}-${orders[i].status}'),
+        order: orders[i],
+        featureManager: featureManager,
+      );
+      return ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: rowCount,
+        separatorBuilder: (_, _) => const SizedBox(height: 12),
+        itemBuilder: (_, row) {
+          final a = row * 2;
+          final b = a + 1;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: card(a)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: b < orders.length ? card(b) : const SizedBox.shrink(),
+              ),
+            ],
+          );
+        },
+      );
+    }
+
+    return ListView.separated(
+      padding: EdgeInsets.all(width < 600 ? 12 : 16),
+      itemCount: orders.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder:
+          (_, i) => _OrderCard(
+            key: ValueKey('${orders[i].id}-${orders[i].status}'),
+            order: orders[i],
+            featureManager: featureManager,
+          ),
+    );
+  }
+}
+
+// â”€â”€ Order card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _OrderCard extends ConsumerWidget {
+  final Order order;
+  final FeatureManager featureManager;
+  const _OrderCard({
+    super.key,
+    required this.order,
+    required this.featureManager,
+  });
+
+  Color _accentColor(OrderStatus s, {bool isPaid = false}) {
+    final hasKitchen = featureManager.hasFeature('kitchen');
+    return switch (s) {
+      OrderStatus.pending =>
+        (isPaid && !hasKitchen)
+            ? const Color(0xFF6B7280)
+            : const Color(0xFFF59E0B),
+      OrderStatus.preparing => const Color(0xFF3B82F6),
+      OrderStatus.ready => const Color(0xFF10B981),
+      OrderStatus.completed =>
+        isPaid ? const Color(0xFF6B7280) : const Color(0xFFEF4444),
+      OrderStatus.cancelled => const Color(0xFF9CA3AF),
+    };
+  }
+
+  String _statusLabel(OrderStatus s, {bool isPaid = false}) {
+    final hasKitchen = featureManager.hasFeature('kitchen');
+    return switch (s) {
+      OrderStatus.pending =>
+        isPaid
+            ? (hasKitchen ? 'Paid Â· In Queue' : 'Completed')
+            : 'Unpaid Â· Pending',
+      OrderStatus.preparing => 'Preparing',
+      OrderStatus.ready => 'Ready to serve',
+      OrderStatus.completed => isPaid ? 'Paid Â· Completed' : 'Served Â· Unpaid',
+      OrderStatus.cancelled => 'Cancelled',
+    };
+  }
+
+  /// Void item is only shown for active (unpaid, non-cancelled) orders.
+  bool get _canVoid =>
+      order.paidAt == null && order.status != OrderStatus.cancelled;
+
+  /// Void entire order â€” same condition plus order must have items.
+  bool get _canVoidOrder =>
+      order.status != OrderStatus.cancelled &&
+      (order.status != OrderStatus.completed || order.paidAt == null) &&
+      order.items.isNotEmpty;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accent = _accentColor(order.status, isPaid: order.paidAt != null);
+    final isPaid = order.paidAt != null;
+    final isNarrow = MediaQuery.sizeOf(context).width < 600;
+
+    // Determine if current staff can void (manager / owner only)
+    final activeStaff = ref.watch(activeStaffProvider);
+    final canVoid =
+        _canVoid &&
+        featureManager.hasCoreAccess &&
+        activeStaff != null &&
+        (activeStaff.role == StaffRole.owner ||
+            activeStaff.role == StaffRole.manager);
+
+    // Fetch businessId for void service call
+    final profile = ref.watch(profileProvider).asData?.value;
+    final businessId = profile?.businessId ?? '';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.divider),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Accent bar
+            Container(
+              width: 5,
+              decoration: BoxDecoration(
+                color: accent,
+                borderRadius: const BorderRadius.horizontal(
+                  left: Radius.circular(12),
+                ),
+              ),
+            ),
+
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.all(isNarrow ? 10 : 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Header
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        Text(
+                          order.customerName?.isNotEmpty == true
+                              ? 'Order #${order.displayNumber} Â· ${order.customerName}'
+                              : 'Order #${order.displayNumber}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: isNarrow ? 13 : 15,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: accent.withValues(alpha: 0.3),
+                            ),
+                          ),
+                          child: Text(
+                            _statusLabel(
+                              order.status,
+                              isPaid: order.paidAt != null,
+                            ),
+                            style: TextStyle(
+                              fontSize: isNarrow ? 10 : 11,
+                              fontWeight: FontWeight.w700,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 3),
+                    Text(
+                      featureManager.isRestaurantMode
+                          ? '${_whereLabel(ref, order)} Â· ${_formatTime(order.createdAt)}'
+                          : _formatTime(order.createdAt),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    // Items â€” with void button when allowed
+                    if (order.notes?.trim().isNotEmpty ?? false) ...[
+                      Text(
+                        'Note: ${order.notes}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontStyle: FontStyle.italic,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (order.items.isNotEmpty) ...[
+                      ...order.items.map(
+                        (item) => Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 3),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: accent.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    '${item.quantity}',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: accent,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: Text(
+                                  item.product.name,
+                                  style: TextStyle(
+                                    fontSize: isNarrow ? 12 : 13,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              Text(
+                                'â‚±${item.total.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              // â”€â”€ Void button â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                              // Promo lines can't be safely voided item-
+                              // by-item â€” no clean way to isolate "this
+                              // cart line" in local storage, and voiding
+                              // one component out of a promo is an
+                              // unresolved product question (see
+                              // orders_screen notes). Void the whole
+                              // order instead.
+                              if (canVoid && !item.isPromo && item.lineKind == 'item') ...[
+                                const SizedBox(width: 6),
+                                _VoidItemButton(
+                                  orderId: order.id,
+                                  businessId: businessId,
+                                  item: item,
+                                  tableId: order.tableId,
+                                  isLastItem: order.items.length == 1,
+                                ),
+                              ] else if (canVoid && (item.isPromo || item.lineKind != 'item')) ...[
+                                const SizedBox(width: 6),
+                                Tooltip(
+                                  message:
+                                      item.isPromo
+                                          ? 'Promo items can\'t be voided individually â€” use "Void Order" below.'
+                                          : 'Samgyup package, overtime and refill lines can\'t be voided individually.',
+                                  child: Icon(
+                                    Icons.lock_outline,
+                                    size: 14,
+                                    color: AppColors.textSecondary.withValues(
+                                      alpha: 0.4,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 14),
+                    ],
+
+                    // Footer
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'Total: â‚±${order.totalAmount.toStringAsFixed(2)}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: isNarrow ? 13 : 14,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (isPaid && order.paymentMethod != null)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.check_circle,
+                                size: 13,
+                                color: Color(0xFF6B7280),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                order.paymentMethod!.value.toUpperCase(),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF6B7280),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              _ReprintButton(order: order),
+                            ],
+                          )
+                        else if (order.paidAt == null &&
+                            order.status != OrderStatus.cancelled) ...[
+                          if (featureManager.isRestaurantMode) ...[
+                            _AddItemsButton(order: order),
+                            const SizedBox(width: 8),
+                          ],
+                          if (order.tableId != null)
+                            _PrintBillButton(order: order),
+                          const SizedBox(width: 8),
+                          _PayNowButton(
+                            order: order,
+                            featureManager: featureManager,
+                          ),
+                        ],
+                        if (_canVoidOrder &&
+                            featureManager.hasCoreAccess &&
+                            activeStaff != null &&
+                            (activeStaff.role == StaffRole.owner ||
+                                activeStaff.role == StaffRole.manager)) ...[
+                          const SizedBox(width: 8),
+                          _VoidOrderButton(
+                            order: order,
+                            businessId: businessId,
+                            staffId: activeStaff.id,
+                            staffName: activeStaff.name,
+                          ),
+                        ],
+                      ],
+                    ),
+
+                    if (isPaid &&
+                        order.paymentMethod == PaymentMethod.cash &&
+                        order.amountTendered != null &&
+                        order.changeAmount != null) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Tendered: â‚±${order.amountTendered!.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.textSecondary,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              'Change: â‚±${order.changeAmount!.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _whereLabel(WidgetRef ref, Order o) {
+    if (o.tableId != null) {
+      final n = ref.read(tableProvider).tableNameForUuid(o.tableId!);
+      return n != null ? 'Table $n' : 'Table';
+    }
+    return switch (o.orderType) {
+      OrderType.takeOut => 'Takeout',
+      OrderType.delivery => 'Delivery',
+      OrderType.walkIn => 'Walk-in',
+    };
+  }
+
+  String _formatTime(DateTime dt) {
+    final h =
+        dt.hour == 0
+            ? 12
+            : dt.hour > 12
+            ? dt.hour - 12
+            : dt.hour;
+    final m = dt.minute.toString().padLeft(2, '0');
+    final period = dt.hour >= 12 ? 'PM' : 'AM';
+    return '$h:$m $period';
+  }
+}
+
+// â”€â”€ Void item button â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _VoidItemButton extends ConsumerWidget {
+  final String orderId;
+  final String businessId;
+  final CartItem item;
+  final String? tableId;
+  final bool isLastItem;
+
+  const _VoidItemButton({
+    required this.orderId,
+    required this.businessId,
+    required this.item,
+    this.tableId,
+    this.isLastItem = false,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return GestureDetector(
+      onTap: () async {
+        final result = await showVoidItemDialog(
+          context: context,
+          ref: ref,
+          orderId: orderId,
+          businessId: businessId,
+          item: item,
+        );
+
+        final tid = tableId;
+        if (result != null && isLastItem && tid != null) {
+          final name = ref.read(tableProvider).tableNameForUuid(tid);
+          final others = (ref.read(ordersStreamProvider).asData?.value ??
+                  const <Order>[])
+              .any((o) =>
+                  o.id != orderId &&
+                  o.tableId == tid &&
+                  o.paidAt == null &&
+                  o.status != OrderStatus.cancelled);
+          if (name != null && !others) {
+            ref.read(tableProvider.notifier).freeTable(name);
+          }
+        }
+        if (result != null && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Row(
+                children: [
+                  const Icon(
+                    Icons.check_circle_outline,
+                    color: Colors.white,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${item.product.name} voided â€” '
+                      '${result.record.reason}',
+                    ),
+                  ),
+                ],
+              ),
+              backgroundColor: AppColors.success,
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              margin: const EdgeInsets.all(16),
+            ),
+          );
+        }
+      },
+      child: Tooltip(
+        message: 'Void this item',
+        child: Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: AppColors.danger.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: AppColors.danger.withValues(alpha: 0.25)),
+          ),
+          child: Icon(
+            Icons.remove_circle_outline,
+            size: 14,
+            color: AppColors.danger,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// â”€â”€ Void Order button â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _VoidOrderButton extends ConsumerStatefulWidget {
+  final Order order;
+  final String businessId;
+  final String staffId;
+  final String staffName;
+
+  const _VoidOrderButton({
+    required this.order,
+    required this.businessId,
+    required this.staffId,
+    required this.staffName,
+  });
+
+  @override
+  ConsumerState<_VoidOrderButton> createState() => _VoidOrderButtonState();
+}
+
+class _VoidOrderButtonState extends ConsumerState<_VoidOrderButton> {
+  bool _loading = false;
+
+  Future<void> _confirmVoid() async {
+    final reasonController = TextEditingController();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            title: const Text('Void Entire Order?'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This will cancel Order #${widget.order.displayNumber} '
+                  'and reverse all inventory. This cannot be undone.',
+                  style: const TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: reasonController,
+                  decoration: InputDecoration(
+                    labelText: 'Reason',
+                    hintText: 'e.g. Customer cancelled',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: TextButton.styleFrom(foregroundColor: Colors.red),
+                child: const Text('Void Order'),
+              ),
+            ],
+          ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final reason =
+        reasonController.text.trim().isEmpty
+            ? 'Voided by staff'
+            : reasonController.text.trim();
+
+    setState(() => _loading = true);
+    try {
+      await ref
+          .read(orderServiceProvider)
+          .voidOrder(
+            orderId: widget.order.id,
+            businessId: widget.businessId,
+            reason: reason,
+            voidedByStaffId: widget.staffId,
+            voidedByStaffName: widget.staffName,
+            items: widget.order.items,
+          );
+      await ref
+          .read(auditServiceProvider)
+          .log(
+            actionType: AuditAction.voidOrder,
+            entityType: 'order',
+            entityId: widget.order.id,
+            description:
+                'Voided Order #${widget.order.displayNumber} â€” reason: $reason',
+            metadata: {
+              'order_id': widget.order.id,
+              'order_number': widget.order.orderNumber,
+              'total': widget.order.totalAmount,
+              'customer_name': widget.order.customerName,
+              'reason': reason,
+            },
+          );
+
+      await ref
+          .read(samgyupServiceProvider)
+          .cancelForVoidedOrder(widget.order.id);
+
+      // Release the table if nothing else is open on it.
+      final tableId = widget.order.tableId;
+      if (tableId != null) {
+        final name = ref.read(tableProvider).tableNameForUuid(tableId);
+        final others = (ref.read(ordersStreamProvider).asData?.value ??
+                const <Order>[])
+            .any(
+              (o) =>
+                  o.id != widget.order.id &&
+                  o.tableId == tableId &&
+                  o.paidAt == null &&
+                  o.status != OrderStatus.cancelled,
+            );
+        if (name != null && !others) {
+          ref.read(tableProvider.notifier).freeTable(name);
+        }
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Order #${widget.order.displayNumber} voided'),
+            backgroundColor: Colors.red.shade600,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            margin: const EdgeInsets.all(16),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+    return GestureDetector(
+      onTap: _confirmVoid,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: Colors.red.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.red.withValues(alpha: 0.25)),
+        ),
+        child: const Text(
+          'Void Order',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: Colors.red,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// â”€â”€ Reprint button â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _ReprintButton extends ConsumerStatefulWidget {
+  final Order order;
+  const _ReprintButton({required this.order});
+
+  @override
+  ConsumerState<_ReprintButton> createState() => _ReprintButtonState();
+}
+
+class _ReprintButtonState extends ConsumerState<_ReprintButton> {
+  bool _loading = false;
+
+  Future<void> _reprint() async {
+    setState(() => _loading = true);
+    try {
+      final receiptService = ref.read(receiptServiceProvider);
+      final receipt = await receiptService.fetchReceiptForOrder(
+        widget.order.id,
+      );
+
+      if (!mounted) return;
+
+      if (receipt == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No receipt found for this order.'),
+            backgroundColor: Colors.orange,
+          ),
+        );
+        return;
+      }
+
+      // Show receipt preview dialog
+      await showDialog(
+        context: context,
+        builder:
+            (ctx) => _ReceiptPreviewDialog(
+              receipt: receipt,
+              order: widget.order,
+              onPrint: () async {
+                await ThermalPrintService.printReceipt(
+                  order: widget.order,
+                  tendered:
+                      widget.order.amountTendered ?? widget.order.totalAmount,
+                  change: widget.order.changeAmount ?? 0.0,
+                  businessName: receipt['business_name'] as String? ?? '',
+                );
+                await receiptService.markReprinted(receipt['id'] as String);
+              },
+            ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const SizedBox(
+        width: 16,
+        height: 16,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+    return Tooltip(
+      message: 'Reprint receipt',
+      child: GestureDetector(
+        onTap: _reprint,
+        child: Container(
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: AppColors.divider),
+          ),
+          child: const Icon(
+            Icons.receipt_outlined,
+            size: 14,
+            color: AppColors.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// â”€â”€ Receipt preview dialog â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _ReceiptPreviewDialog extends StatelessWidget {
+  final Map<String, dynamic> receipt;
+  final Order order;
+  final Future<void> Function() onPrint;
+
+  const _ReceiptPreviewDialog({
+    required this.receipt,
+    required this.order,
+    required this.onPrint,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final reprintCount = receipt['reprint_count'] as int? ?? 0;
+    final issuedAt =
+        receipt['issued_at'] != null
+            ? DateTime.parse(receipt['issued_at'] as String).toLocal()
+            : order.createdAt;
+
+    String fmt(DateTime dt) {
+      final h =
+          dt.hour > 12
+              ? dt.hour - 12
+              : dt.hour == 0
+              ? 12
+              : dt.hour;
+      final m = dt.minute.toString().padLeft(2, '0');
+      final period = dt.hour >= 12 ? 'PM' : 'AM';
+      return '${dt.month}/${dt.day}/${dt.year} $h:$m $period';
+    }
+
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Title bar
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 16),
+              decoration: const BoxDecoration(
+                color: Color(0xFF1F2937),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.receipt_outlined,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      receipt['receipt_number'] as String? ?? 'Receipt',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (reprintCount > 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Reprint #$reprintCount',
+                        style: const TextStyle(
+                          color: Colors.orange,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(
+                      Icons.close,
+                      color: Colors.white70,
+                      size: 18,
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                  ),
+                ],
+              ),
+            ),
+
+            // Receipt body
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Business name
+                  Center(
+                    child: Text(
+                      receipt['business_name'] as String? ?? 'My Business',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  if (receipt['business_address'] != null) ...[
+                    const SizedBox(height: 2),
+                    Center(
+                      child: Text(
+                        receipt['business_address'] as String,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  const Divider(),
+                  const SizedBox(height: 8),
+
+                  // Order info
+                  _ReceiptLine('Order #', order.displayNumber),
+                  _ReceiptLine('Date', fmt(issuedAt)),
+                  if (order.paymentMethod != null)
+                    _ReceiptLine(
+                      'Payment',
+                      order.paymentMethod!.value.toUpperCase(),
+                    ),
+                  if (receipt['reference_number'] != null)
+                    _ReceiptLine(
+                      'Ref #',
+                      receipt['reference_number'] as String,
+                    ),
+                  const SizedBox(height: 8),
+                  const Divider(),
+                  const SizedBox(height: 8),
+
+                  // Items
+                  ...order.items.map(
+                    (item) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Text(
+                            '${item.quantity}Ã—',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              item.product.name,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          Text(
+                            'â‚±${item.total.toStringAsFixed(2)}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Divider(),
+                  const SizedBox(height: 8),
+
+                  // Totals
+                  if (order.discountAmount > 0)
+                    _ReceiptLine(
+                      'Discount',
+                      'âˆ’â‚±${order.discountAmount.toStringAsFixed(2)}',
+                    ),
+                  if (order.taxAmount > 0)
+                    _ReceiptLine(
+                      'Tax',
+                      'â‚±${order.taxAmount.toStringAsFixed(2)}',
+                    ),
+                  _ReceiptLine(
+                    'Total',
+                    'â‚±${order.totalAmount.toStringAsFixed(2)}',
+                    bold: true,
+                  ),
+                  if (order.amountTendered != null)
+                    _ReceiptLine(
+                      'Tendered',
+                      'â‚±${order.amountTendered!.toStringAsFixed(2)}',
+                    ),
+                  if (order.changeAmount != null)
+                    _ReceiptLine(
+                      'Change',
+                      'â‚±${order.changeAmount!.toStringAsFixed(2)}',
+                    ),
+
+                  if (receipt['footer_text'] != null) ...[
+                    const SizedBox(height: 12),
+                    Center(
+                      child: Text(
+                        receipt['footer_text'] as String,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            // Actions
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: const Text('Close'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: () async {
+                        final nav = Navigator.of(context);
+                        final messenger = ScaffoldMessenger.of(context);
+                        await onPrint();
+                        nav.pop();
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text('Receipt sent to printer'),
+                            backgroundColor: Color(0xFF10B981),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.print_outlined, size: 16),
+                      label: const Text('Print'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF1F2937),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReceiptLine extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool bold;
+
+  const _ReceiptLine(this.label, this.value, {this.bold = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: bold ? AppColors.textPrimary : AppColors.textSecondary,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.normal,
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// â”€â”€ Print Bill button â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _PrintBillButton extends ConsumerStatefulWidget {
+  final Order order;
+  const _PrintBillButton({required this.order});
+
+  @override
+  ConsumerState<_PrintBillButton> createState() => _PrintBillButtonState();
+}
+
+class _PrintBillButtonState extends ConsumerState<_PrintBillButton> {
+  bool _loading = false;
+
+  Future<void> _printBill() async {
+    setState(() => _loading = true);
+    try {
+      final profile = ref.read(profileProvider).asData?.value;
+      final businessName = profile?.fullName ?? 'Restaurant';
+
+      await ThermalPrintService.printBill(
+        order: widget.order,
+        businessName: businessName,
+        is58mm: false,
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Row(
+              children: [
+                Icon(Icons.print_outlined, color: Colors.white, size: 16),
+                SizedBox(width: 8),
+                Text('Bill sent to printer'),
+              ],
+            ),
+            backgroundColor: const Color(0xFF1F2937),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            margin: const EdgeInsets.all(16),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Print failed: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+    return Tooltip(
+      message: 'Print bill',
+      child: GestureDetector(
+        onTap: _printBill,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1F2937).withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: const Color(0xFF1F2937).withValues(alpha: 0.25),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: const [
+              Icon(
+                Icons.receipt_long_outlined,
+                size: 13,
+                color: Color(0xFF1F2937),
+              ),
+              SizedBox(width: 5),
+              Text(
+                'Bill',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1F2937),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// â”€â”€ Pay Now button (unchanged from original) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+class _PayNowButton extends ConsumerStatefulWidget {
+  final Order order;
+  final FeatureManager featureManager;
+  const _PayNowButton({required this.order, required this.featureManager});
+
+  @override
+  ConsumerState<_PayNowButton> createState() => _PayNowButtonState();
+}
+
+class _PayNowButtonState extends ConsumerState<_PayNowButton> {
+  bool _loading = false;
+
+  Future<void> _openCheckout() async {
+    setState(() => _loading = true);
+    try {
+      Order order = widget.order;
+      if (order.items.isEmpty) {
+        order = await ref
+            .read(orderServiceProvider)
+            .fetchOrderWithItems(order.id);
+      }
+
+      if (!mounted) return;
+
+      if (ref.read(cartProvider).isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Send or hold the current cart first.')),
+        );
+        return;
+      }
+      final cartNotifier = ref.read(cartProvider.notifier);
+      cartNotifier.loadItems(
+        order.items,
+        orderDiscountAmount: order.discountAmount,
+        orderDiscountType: DiscountType.fixed,
+        tipAmount: order.tipAmount,
+      );
+
+      final tableNotifier = ref.read(tableProvider.notifier);
+      final tableName =
+          order.tableId == null
+              ? null
+              : ref.read(tableProvider).tableNameForUuid(order.tableId!);
+      if (tableName != null) {
+        if (ref.read(tableProvider).selectedTableName != tableName) {
+          tableNotifier.selectTable(tableName);
+        }
+      } else {
+        // Table-less ticket: don't leave another table selected, or it
+        // could be freed after payment.
+        tableNotifier.clearSelection();
+      }
+
+      if (!mounted) return;
+
+      final paid = await showDialog<Order>(
+        context: context,
+        barrierDismissible: false,
+        builder:
+            (_) => CheckoutDialog(
+              featureManager: widget.featureManager,
+              existingOrderId: order.id,
+              existingOrder: order, // enables Print Bill
+            ),
+      );
+      // Cancelled: don't leave the ticket's lines sitting in the cart.
+      if (paid == null) cartNotifier.clear();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+
+    return GestureDetector(
+      onTap: _openCheckout,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFF10B981),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Text(
+          'Pay Now',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// â”€â”€ Add Items (open ticket) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+class _AddItemsButton extends ConsumerWidget {
+  final Order order;
+  const _AddItemsButton({required this.order});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    const amber = Color(0xFFF59E0B);
+    return Tooltip(
+      message: 'Add items to this ticket',
+      child: GestureDetector(
+        onTap: () {
+          if (ref.read(cartProvider).isNotEmpty) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Send or hold the current cart first.'),
+              ),
+            );
+            return;
+          }
+          final tables = ref.read(tableProvider);
+          final tableName =
+              order.tableId == null
+                  ? null
+                  : tables.tableNameForUuid(order.tableId!);
+          ref.read(openTabProvider.notifier).state = OpenTab(
+            orderId: order.id,
+            orderNumber: order.orderNumber,
+            tableName: tableName,
+            customerName: order.customerName,
+            existingTotal: order.totalAmount,
+          );
+          final notifier = ref.read(tableProvider.notifier);
+          if (tableName != null) {
+            if (tables.selectedTableName != tableName) {
+              notifier.selectTable(tableName);
+            }
+          } else {
+            notifier.clearSelection();
+          }
+          ref.read(posActiveIndexProvider.notifier).state = 0; // POS tab
+        },
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: amber.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: amber.withValues(alpha: 0.4)),
+          ),
+          child: const Icon(Icons.add_shopping_cart, size: 15, color: amber),
+        ),
+      ),
+    );
+  }
+}
+
+===== lib\features\orders\widgets\void_item_dialog.dart =====
+
+// lib/features/orders/widgets/void_item_dialog.dart
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/models/cart_item.dart';
+import '../../../core/models/staff.dart';
+import '../../../core/models/void_record.dart';
+import '../../../core/providers/order_provider.dart';
+import '../../../core/providers/staff_provider.dart';
+import '../../../shared/widgets/app_colors.dart';
+import '../../../core/services/audit_service.dart';
+
+// â”€â”€ Result returned to caller â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class VoidItemResult {
+  final VoidRecord record;
+  const VoidItemResult(this.record);
+}
+
+// â”€â”€ Public entry point â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+/// Shows the void-item dialog.
+/// Returns [VoidItemResult] on success, null if cancelled / denied.
+///
+/// Role check: only [StaffRole.owner] or [StaffRole.manager] may proceed.
+/// The active staff's PIN is re-verified inside the dialog.
+Future<VoidItemResult?> showVoidItemDialog({
+  required BuildContext context,
+  required WidgetRef ref,
+  required String orderId,
+  required String businessId,
+  required CartItem item,
+}) {
+  // Guard: check role before even opening the dialog
+  final active = ref.read(activeStaffProvider);
+  if (active == null) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(_errorSnack('No staff session active. Please log in.'));
+    return Future.value(null);
+  }
+
+  if (item.isPromo) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      _errorSnack(
+        'Promo and recipe lines canâ€™t be voided one by one. Void the whole order instead.',
+      ),
+    );
+    return Future.value(null);
+  }
+
+  final role = active.role;
+  if (role != StaffRole.owner && role != StaffRole.manager) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(_errorSnack('Only a Manager or Owner can void items.'));
+    return Future.value(null);
+  }
+
+  return showDialog<VoidItemResult>(
+    context: context,
+    barrierDismissible: false,
+    builder:
+        (_) => _VoidItemDialog(
+          orderId: orderId,
+          businessId: businessId,
+          item: item,
+          authorisedStaff: active,
+        ),
+  );
+}
+
+SnackBar _errorSnack(String msg) => SnackBar(
+  content: Row(
+    children: [
+      const Icon(Icons.lock_outline, color: Colors.white, size: 16),
+      const SizedBox(width: 8),
+      Expanded(child: Text(msg)),
+    ],
+  ),
+  backgroundColor: AppColors.danger,
+  behavior: SnackBarBehavior.floating,
+  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+  margin: const EdgeInsets.all(16),
+);
+
+// â”€â”€ Dialog widget â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _VoidItemDialog extends ConsumerStatefulWidget {
+  final String orderId;
+  final String businessId;
+  final CartItem item;
+  final StaffMember authorisedStaff;
+
+  const _VoidItemDialog({
+    required this.orderId,
+    required this.businessId,
+    required this.item,
+    required this.authorisedStaff,
+  });
+
+  @override
+  ConsumerState<_VoidItemDialog> createState() => _VoidItemDialogState();
+}
+
+// Two-step: 1) PIN verification  2) Reason selection
+enum _Step { pin, reason }
+
+class _VoidItemDialogState extends ConsumerState<_VoidItemDialog> {
+  _Step _step = _Step.pin;
+
+  // PIN step
+  String _enteredPin = '';
+  String? _pinError;
+
+  // Reason step
+  String? _selectedReason;
+  bool _voiding = false;
+
+  // â”€â”€ PIN step â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  void _onPinKey(String key) {
+    if (_enteredPin.length >= 6) return;
+    setState(() {
+      _enteredPin += key;
+      _pinError = null;
+    });
+  }
+
+  void _onPinDelete() {
+    if (_enteredPin.isEmpty) return;
+    setState(() {
+      _enteredPin = _enteredPin.substring(0, _enteredPin.length - 1);
+      _pinError = null;
+    });
+  }
+
+  void _verifyPin() {
+    final ok = widget.authorisedStaff.checkPin(_enteredPin);
+    if (!ok) {
+      HapticFeedback.heavyImpact();
+      setState(() {
+        _enteredPin = '';
+        _pinError = 'Incorrect PIN. Try again.';
+      });
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    setState(() => _step = _Step.reason);
+  }
+
+  // â”€â”€ Void execution â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<void> _confirmVoid() async {
+    if (_selectedReason == null) return;
+    setState(() => _voiding = true);
+
+    try {
+      final record = await ref
+          .read(orderServiceProvider)
+          .voidOrderItem(
+            orderId: widget.orderId,
+            productId: widget.item.product.id,
+            productName: widget.item.product.name,
+            unitPrice: widget.item.effectivePrice,
+            quantity: widget.item.quantity,
+            reason: _selectedReason!,
+            voidedByStaffId: widget.authorisedStaff.id,
+            voidedByStaffName: widget.authorisedStaff.name,
+            businessId: widget.businessId,
+            trackInventory: widget.item.product.trackInventory,
+            currentStock:
+                widget.item.selectedVariant?.stockQuantity ??
+                widget.item.product.stockQuantity,
+            variantId: widget.item.selectedVariant?.id,
+            round: widget.item.round,            // add
+          );
+
+      // Audit log
+      await ref
+          .read(auditServiceProvider)
+          .log(
+            actionType: AuditAction.voidItem,
+            entityType: 'order_item',
+            entityId: widget.orderId,
+            description:
+                'Voided ${widget.item.quantity}Ã— ${widget.item.product.name}'
+                ' â€” reason: $_selectedReason',
+            authorisedBy: widget.authorisedStaff,
+            metadata: {
+              'product_name': widget.item.product.name,
+              'quantity': widget.item.quantity,
+              'unit_price': widget.item.product.price,
+              'reason': _selectedReason,
+              'order_id': widget.orderId,
+            },
+          );
+
+      // Invalidate so the orders screen refreshes
+      ref.invalidate(ordersStreamProvider);
+
+      if (mounted) {
+        Navigator.of(context).pop(VoidItemResult(record));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _voiding = false);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(_errorSnack('Void failed: $e'));
+      }
+    }
+  }
+
+  // â”€â”€ Build â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+      child: Container(
+        width: 400,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1A1A2E),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.6),
+              blurRadius: 40,
+              offset: const Offset(0, 16),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildHeader(),
+            _buildItemPreview(),
+            const Divider(color: Color(0xFF2A2A3E), height: 1),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: _step == _Step.pin ? _buildPinStep() : _buildReasonStep(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 18, 14, 18),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0xFF2A2A3E))),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: AppColors.danger.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: AppColors.danger.withValues(alpha: 0.3),
+              ),
+            ),
+            child: Icon(
+              Icons.remove_circle_outline,
+              color: AppColors.danger,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Void Item',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                _step == _Step.pin
+                    ? 'Manager / Owner PIN required'
+                    : 'Select a void reason',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.45),
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+          const Spacer(),
+          GestureDetector(
+            onTap: _voiding ? null : () => Navigator.of(context).pop(),
+            child: Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                Icons.close,
+                color: Colors.white.withValues(alpha: 0.4),
+                size: 16,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildItemPreview() {
+    final item = widget.item;
+    return Container(
+      margin: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.danger.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.danger.withValues(alpha: 0.2)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: AppColors.danger.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Center(
+              child: Text(
+                '${item.quantity}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.danger,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              item.product.name,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Text(
+            'â‚±${item.total.toStringAsFixed(2)}',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.6),
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // â”€â”€ PIN step â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Widget _buildPinStep() {
+    return Padding(
+      key: const ValueKey('pin'),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      child: Column(
+        children: [
+          Text(
+            'Enter PIN for ${widget.authorisedStaff.name}',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.55),
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 16),
+          // PIN dots
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(6, (i) {
+              final filled = i < _enteredPin.length;
+              return Container(
+                margin: const EdgeInsets.symmetric(horizontal: 5),
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color:
+                      filled
+                          ? (_pinError != null
+                              ? AppColors.danger
+                              : AppColors.primary)
+                          : Colors.white.withValues(alpha: 0.12),
+                  border: Border.all(
+                    color:
+                        filled
+                            ? Colors.transparent
+                            : Colors.white.withValues(alpha: 0.2),
+                  ),
+                ),
+              );
+            }),
+          ),
+          if (_pinError != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _pinError!,
+              style: TextStyle(color: AppColors.danger, fontSize: 11),
+            ),
+          ],
+          const SizedBox(height: 18),
+          // Numpad
+          _PinNumpad(
+            onKey: _onPinKey,
+            onDelete: _onPinDelete,
+            onConfirm: _enteredPin.length >= 4 ? _verifyPin : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // â”€â”€ Reason step â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Widget _buildReasonStep() {
+    return Padding(
+      key: const ValueKey('reason'),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ...kVoidReasons.map(
+            (r) => _ReasonTile(
+              label: r,
+              selected: _selectedReason == r,
+              onTap:
+                  _voiding ? null : () => setState(() => _selectedReason = r),
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: ElevatedButton.icon(
+              onPressed:
+                  (_selectedReason != null && !_voiding) ? _confirmVoid : null,
+              icon:
+                  _voiding
+                      ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                      : const Icon(Icons.remove_circle_outline, size: 18),
+              label: Text(
+                _voiding ? 'Voidingâ€¦' : 'Confirm Void',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor: AppColors.danger.withValues(
+                  alpha: 0.3,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// â”€â”€ Reason tile â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _ReasonTile extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  const _ReasonTile({required this.label, required this.selected, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color:
+              selected
+                  ? AppColors.danger.withValues(alpha: 0.12)
+                  : Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color:
+                selected
+                    ? AppColors.danger.withValues(alpha: 0.45)
+                    : Colors.white.withValues(alpha: 0.08),
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color:
+                      selected
+                          ? Colors.white
+                          : Colors.white.withValues(alpha: 0.6),
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                ),
+              ),
+            ),
+            if (selected)
+              Icon(Icons.check_circle, color: AppColors.danger, size: 16),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// â”€â”€ PIN numpad â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _PinNumpad extends StatelessWidget {
+  final void Function(String) onKey;
+  final VoidCallback onDelete;
+  final VoidCallback? onConfirm;
+
+  const _PinNumpad({
+    required this.onKey,
+    required this.onDelete,
+    this.onConfirm,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final keys = [
+      ['1', '2', '3'],
+      ['4', '5', '6'],
+      ['7', '8', '9'],
+    ];
+
+    return Column(
+      children: [
+        ...keys.map(
+          (row) => Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children:
+                  row
+                      .map((k) => _PinKey(label: k, onTap: () => onKey(k)))
+                      .toList(),
+            ),
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _PinKey(label: 'âŒ«', onTap: onDelete, secondary: true),
+            _PinKey(label: '0', onTap: () => onKey('0')),
+            _PinKey(
+              label: 'âœ“',
+              onTap: onConfirm ?? () {},
+              disabled: onConfirm == null,
+              primary: true,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _PinKey extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+  final bool secondary;
+  final bool primary;
+  final bool disabled;
+
+  const _PinKey({
+    required this.label,
+    required this.onTap,
+    this.secondary = false,
+    this.primary = false,
+    this.disabled = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Color bg;
+    Color fg;
+    if (disabled) {
+      bg = Colors.white.withValues(alpha: 0.04);
+      fg = Colors.white.withValues(alpha: 0.2);
+    } else if (primary) {
+      bg = AppColors.primary.withValues(alpha: 0.15);
+      fg = AppColors.primary;
+    } else if (secondary) {
+      bg = Colors.white.withValues(alpha: 0.06);
+      fg = Colors.white.withValues(alpha: 0.5);
+    } else {
+      bg = Colors.white.withValues(alpha: 0.07);
+      fg = Colors.white;
+    }
+
+    return GestureDetector(
+      onTap:
+          disabled
+              ? null
+              : () {
+                HapticFeedback.selectionClick();
+                onTap();
+              },
+      child: Container(
+        width: 72,
+        height: 52,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              color: fg,
+              fontSize: label.length == 1 ? 20 : 16,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+===== lib\core\providers\order_provider.dart =====
+
+// lib/core/providers/order_provider.dart
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
+
+import '../models/cart_item.dart';
+import '../models/order.dart';
+import '../models/product.dart';
+import '../models/promo.dart';
+import '../models/void_record.dart';
+import '../services/connectivity_service.dart';
+import '../services/local_db_service.dart';
+import '../services/sync_queue_service.dart';
+import '../../features/auth/auth_provider.dart';
+import '../providers/app_context_provider.dart';
+import '../services/event_bus.dart';
+import 'product_provider.dart';
+import '../models/order_payment.dart';
+import '../models/product_variant.dart';
+import '../config/access_enforcement_flag.dart';
+
+// â”€â”€ Cache invalidation signal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Add an order ID here to force its items to be re-fetched on the next
+// realtime emission. Used by voidOrderItem and voidOrder.
+
+final _invalidatedOrderIdsProvider = StateProvider<Set<String>>((ref) => {});
+
+void invalidateOrderCache(Ref ref, String orderId) {
+  final notifier = ref.read(_invalidatedOrderIdsProvider.notifier);
+  notifier.state = {...notifier.state, orderId};
+}
+
+List<CartItem> _rowsToCartItems(List<Map<String, dynamic>> rows) {
+  return CartItem.groupOrderItemRows<Map<String, dynamic>>(
+    rows,
+    promoGroupId: (row) => row['promo_group_id'] as String?,
+    isHeaderRow:
+        (row) =>
+            row['product_id'] == null &&
+            (row['line_kind'] as String? ?? 'item') == 'item',
+    buildItem: (row) {
+      final kind = row['line_kind'] as String? ?? 'item';
+      if (kind == 'package' || kind == 'overtime') {
+        return CartItem.service(
+          lineKind: kind,
+          guestPackageId: row['guest_package_id'] as String? ?? '',
+          name: row['product_name'] as String,
+          unitPrice: (row['unit_price'] as num).toDouble(),
+          quantity: row['quantity'] as int,
+          round: row['round'] as int? ?? 1,
+          kitchenStatus: row['kitchen_status'] as String? ?? 'served',
+          discountAmount: (row['discount_amount'] as num?)?.toDouble() ?? 0,
+          discountType: CartItem.discountTypeFromString(
+            row['discount_type'] as String?,
+          ),
+        );
+      }
+      if (row['product_id'] == null) {
+        return CartItem(
+          product: Product.promo(
+            id: 'promo_${row['promo_id']}',
+            name: row['product_name'] as String,
+            price: (row['unit_price'] as num).toDouble(),
+          ),
+          quantity: row['quantity'] as int,
+          costAtSale: (row['cost_at_sale'] as num?)?.toDouble() ?? 0,
+          notes: row['notes'] as String?,
+          promoId: row['promo_id'] as String?,
+          round: row['round'] as int? ?? 1,
+          kitchenStatus: row['kitchen_status'] as String? ?? 'pending',
+          discountAmount: (row['discount_amount'] as num?)?.toDouble() ?? 0,
+          discountType: CartItem.discountTypeFromString(
+            row['discount_type'] as String?,
+          ),
+        );
+      }
+      final pMap = row['products'] as Map<String, dynamic>? ?? {};
+      final product = Product.fromMap({
+        ...pMap,
+        'category': '',
+        'business_id': pMap['business_id'] ?? '',
+      });
+      final vMap = row['product_variants'] as Map<String, dynamic>?;
+      return CartItem(
+        product: product,
+        selectedVariant: vMap != null ? ProductVariant.fromMap(vMap) : null,
+        quantity: row['quantity'] as int,
+        lineKind: kind,
+        guestPackageId: row['guest_package_id'] as String?,
+        costAtSale: (row['cost_at_sale'] as num?)?.toDouble() ?? 0,
+        notes: row['notes'] as String?,
+        round: row['round'] as int? ?? 1,
+        kitchenStatus: row['kitchen_status'] as String? ?? 'pending',
+        discountAmount: (row['discount_amount'] as num?)?.toDouble() ?? 0,
+        discountType: CartItem.discountTypeFromString(
+          row['discount_type'] as String?,
+        ),
+      );
+    },
+    buildComponent: (row) {
+      final pMap = row['products'] as Map<String, dynamic>? ?? {};
+      return PromoComponent(
+        promoId: row['promo_id'] as String? ?? '',
+        productId: row['product_id'] as String,
+        productName: row['product_name'] as String,
+        quantity: row['quantity'] as int,
+        variantId: row['variant_id'] as String?,
+        trackInventory: pMap['track_inventory'] as bool? ?? false,
+        sendToKitchen: pMap['send_to_kitchen'] as bool? ?? true,
+      );
+    },
+  );
+}
+
+// â”€â”€ Live / cached order stream â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+final localOrdersRevisionProvider = StateProvider<int>((ref) => 0);
+final ordersStreamProvider = StreamProvider<List<Order>>((ref) async* {
+  final businessId = ref.watch(activeBusinessIdProvider);
+  if (businessId == null) {
+    yield [];
+    return;
+  }
+  ref.watch(localOrdersRevisionProvider);
+  final local = ref.read(localDbServiceProvider);
+  // Item cache: avoid re-fetching items for orders that haven't changed.
+  final itemCache = <String, List<CartItem>>{};
+
+  // Watch invalidation signals â€” evict specific orders when voided/updated.
+  ref.listen<Set<String>>(_invalidatedOrderIdsProvider, (_, invalidated) {
+    if (invalidated.isEmpty) {
+      return; // clearing the signal re-fires this listener
+    }
+    for (final id in invalidated) {
+      itemCache.remove(id);
+    }
+    // Clear the signal after processing
+    ref.read(_invalidatedOrderIdsProvider.notifier).state = {};
+  });
+
+  final cached = await local.getOrders(businessId);
+  if (cached.isNotEmpty) yield cached;
+
+  if (!ref.read(isOnlineProvider)) {
+    final completer = Completer<void>();
+    final sub = ref.listen<bool>(isOnlineProvider, (_, next) {
+      if (next && !completer.isCompleted) completer.complete();
+    });
+    await completer.future;
+    sub.close();
+
+    final refreshed = await local.getOrders(businessId);
+    yield refreshed;
+  }
+
+  final client = ref.watch(supabaseClientProvider);
+
+  // Limit to last 30 days â€” older orders are in local cache / reports.
+  final cutoff =
+      DateTime.now()
+          .subtract(const Duration(days: 30))
+          .toUtc()
+          .toIso8601String();
+
+  yield* client
+      .from('orders')
+      .stream(primaryKey: ['id'])
+      .eq('business_id', businessId)
+      .order('created_at', ascending: false)
+      .asyncMap((rows) async {
+        // Filter to last 30 days client-side since .stream() doesn't
+        // support .gte() date filters directly.
+        final filtered =
+            (rows as List)
+                .where(
+                  (r) => (r['created_at'] as String).compareTo(cutoff) >= 0,
+                )
+                .toList();
+        if (filtered.isEmpty) return <Order>[];
+
+        final orderIds = filtered.map((r) => r['id'] as String).toList();
+
+        // Only fetch items for orders not already in cache.
+        final uncachedIds =
+            orderIds.where((id) => !itemCache.containsKey(id)).toList();
+
+        if (uncachedIds.isNotEmpty) {
+          final allItemRows = await client
+              .from('order_items')
+              .select(
+                '*, products(id, name, price, track_inventory, stock_quantity, business_id, is_available, is_active, send_to_kitchen), product_variants(id, product_id, name, price_delta, cost_price, stock_quantity, is_active)',
+              )
+              .inFilter('order_id', uncachedIds);
+
+          final rowsByOrder = <String, List<Map<String, dynamic>>>{};
+          for (final item in allItemRows as List) {
+            final row = item as Map<String, dynamic>;
+            rowsByOrder
+                .putIfAbsent(row['order_id'] as String, () => [])
+                .add(row);
+          }
+
+          for (final entry in rowsByOrder.entries) {
+            itemCache[entry.key] = _rowsToCartItems(entry.value);
+          }
+        }
+
+        // Evict orders no longer in the stream window to prevent unbounded growth.
+        itemCache.removeWhere((id, _) => !orderIds.contains(id));
+
+        final orders =
+            filtered.map((row) {
+              final orderId = row['id'] as String;
+              return Order.fromMap(row, items: itemCache[orderId] ?? []);
+            }).toList();
+
+        await local.upsertOrders(orders);
+
+        // Orders with queued changes show their local copy until they sync.
+        final pendingIds = await local.getOrderIdsWithPendingQueue();
+        final unsyncedIds = await local.getUnsyncedOrderIds();
+        if (pendingIds.isEmpty && unsyncedIds.isEmpty) return orders;
+        final localAll = await local.getOrders(businessId);
+        final localById = {for (final o in localAll) o.id: o};
+        final remoteIds = orders.map((o) => o.id).toSet();
+        final merged = [
+          for (final o in orders)
+            pendingIds.contains(o.id) ? (localById[o.id] ?? o) : o,
+        ];
+        final localOnly = localAll.where(
+          (o) => unsyncedIds.contains(o.id) && !remoteIds.contains(o.id),
+        );
+        return [...localOnly, ...merged];
+      });
+});
+
+// â”€â”€ Filtered views â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+final pendingOrdersProvider = Provider<List<Order>>((ref) {
+  final orders = ref.watch(ordersStreamProvider).asData?.value ?? [];
+  return orders
+      .where(
+        (o) =>
+            o.status == OrderStatus.pending ||
+            o.status == OrderStatus.preparing,
+      )
+      .toList();
+});
+
+final completedOrdersProvider = Provider<List<Order>>((ref) {
+  final orders = ref.watch(ordersStreamProvider).asData?.value ?? [];
+  return orders.where((o) => o.status == OrderStatus.completed).toList();
+});
+
+// â”€â”€ OrderService â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+/// Orders created on one calendar day (device local time), for any date.
+/// The live stream above only covers the last 30 days.
+final ordersForDayProvider = FutureProvider.autoDispose
+    .family<List<Order>, DateTime>((ref, day) async {
+  final businessId = ref.watch(activeBusinessIdProvider);
+  if (businessId == null) return [];
+  final from = DateTime(day.year, day.month, day.day);
+  final to = from.add(const Duration(days: 1));
+  final local = ref.read(localDbServiceProvider);
+
+  if (ref.read(isOnlineProvider)) {
+    try {
+      final client = ref.read(supabaseClientProvider);
+      final rows = (await client
+              .from('orders')
+              .select()
+              .eq('business_id', businessId)
+              .gte('created_at', from.toUtc().toIso8601String())
+              .lt('created_at', to.toUtc().toIso8601String())
+              .order('created_at', ascending: false)
+              .timeout(const Duration(seconds: 15)) as List)
+          .cast<Map<String, dynamic>>();
+      final byOrder = <String, List<Map<String, dynamic>>>{};
+      if (rows.isNotEmpty) {
+        final itemRows = await client
+            .from('order_items')
+            .select(
+              '*, products(id, name, price, track_inventory, stock_quantity, business_id, is_available, is_active, send_to_kitchen), product_variants(id, product_id, name, price_delta, cost_price, stock_quantity, is_active)',
+            )
+            .inFilter('order_id', rows.map((r) => r['id'] as String).toList());
+        for (final r in itemRows as List) {
+          final m = r as Map<String, dynamic>;
+          byOrder.putIfAbsent(m['order_id'] as String, () => []).add(m);
+        }
+      }
+      return [
+        for (final r in rows)
+          Order.fromMap(
+            r,
+            items: _rowsToCartItems(byOrder[r['id'] as String] ?? []),
+          ),
+      ];
+    } catch (e) {
+      debugPrint('[Orders] day fetch failed, using local cache: $e');
+    }
+  }
+  return (await local.getOrders(businessId)).where((o) {
+    final t = o.createdAt.toLocal();
+    return !t.isBefore(from) && t.isBefore(to);
+  }).toList();
+});
+
+final orderServiceProvider = Provider<OrderService>((ref) {
+  return OrderService(
+    client: ref.watch(supabaseClientProvider),
+    local: ref.read(localDbServiceProvider),
+    syncQueue: ref.read(syncQueueServiceProvider),
+    ref: ref,
+  );
+});
+
+class SubscriptionRequiredException implements Exception {
+  @override
+  String toString() =>
+      'Your subscription has expired. Renew your plan to make changes.';
+}
+
+class AlreadyPaidException implements Exception {
+  @override
+  String toString() =>
+      'This order was already paid (possibly on another device).';
+}
+
+class AppendResult {
+  final int round;
+  final bool queued; // true = saved locally, waiting to sync
+  const AppendResult({required this.round, required this.queued});
+}
+
+class OrderService {
+  final SupabaseClient _client;
+  final LocalDbService _local;
+  final SyncQueueService _syncQueue;
+  final Ref _ref;
+
+  OrderService({
+    required SupabaseClient client,
+    required LocalDbService local,
+    required SyncQueueService syncQueue,
+    required Ref ref,
+  }) : _client = client,
+       _local = local,
+       _syncQueue = syncQueue,
+       _ref = ref;
+
+  bool get _isOnline => _ref.read(isOnlineProvider);
+
+  /// Fail-closed at the service boundary so a direct call can't bypass a
+  /// hidden button. Settling an existing order (processPayment) stays allowed.
+  void _requireAccess() {
+    if (!kEnforceCoreAccess) return;
+    if (!_ref.read(featureManagerProvider).hasCoreAccess) {
+      throw SubscriptionRequiredException();
+    }
+  }
+
+  // â”€â”€ Place order â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<Order> placeOrder({
+    String? shiftId,
+    required String businessId,
+    required List<CartItem> items,
+    String? tableId,
+    String? notes,
+    double taxRate = 0.0,
+    double discountAmount = 0.0,
+    double tipAmount = 0.0,
+    String? cashierId,
+    OrderType orderType = OrderType.walkIn,
+    String? customerName,
+  }) async {
+    _requireAccess();
+    // One id for the whole attempt, so an online try that fails halfway
+    // and the offline fallback refer to the same order (replay is idempotent).
+    final orderId = const Uuid().v4();
+    final itemsSubtotal = items.fold<double>(0, (s, i) => s + i.total);
+    discountAmount = discountAmount.clamp(0.0, itemsSubtotal).toDouble();
+
+    if (_isOnline) {
+      try {
+        return await _placeOnline(
+          shiftId: shiftId,
+          orderId: orderId,
+          businessId: businessId,
+          items: items,
+          tableId: tableId,
+          notes: notes,
+          taxRate: taxRate,
+          discountAmount: discountAmount,
+          tipAmount: tipAmount,
+          cashierId: cashierId,
+          orderType: orderType,
+          customerName: customerName,
+        );
+      } catch (e) {
+        if (!isNetworkError(e)) rethrow;
+        debugPrint(
+          '[OrderService] placeOnline hit network error, falling back offline: $e',
+        );
+        _ref.read(isOnlineProvider.notifier).state = false;
+      }
+    }
+    return _placeOffline(
+      shiftId: shiftId,
+      orderId: orderId,
+      businessId: businessId,
+      items: items,
+      tableId: tableId,
+      notes: notes,
+      taxRate: taxRate,
+      discountAmount: discountAmount,
+      tipAmount: tipAmount,
+      cashierId: cashierId,
+      orderType: orderType,
+      customerName: customerName,
+    );
+  }
+
+  Future<Order> _placeOnline({
+    String? shiftId,
+    required String orderId,
+    required String businessId,
+    required List<CartItem> items,
+    String? tableId,
+    String? notes,
+    required double taxRate,
+    required double discountAmount,
+    double tipAmount = 0.0,
+    String? cashierId,
+    OrderType orderType = OrderType.walkIn,
+    String? customerName,
+  }) async {
+    final subtotal = items.fold<double>(0, (s, i) => s + i.total);
+    final taxAmount = subtotal * taxRate;
+    final totalAmount = subtotal + taxAmount - discountAmount + tipAmount;
+
+    final orderRow = await _client
+        .from('orders')
+        .insert({
+          'id': orderId,
+          'shift_id': shiftId,
+          'business_id': businessId,
+          'table_id': tableId,
+          'cashier_id': cashierId,
+          'order_type': tableId != null ? 'walk_in' : orderType.value,
+          'customer_name': customerName,
+          'status': 'pending',
+          'subtotal': subtotal,
+          'tax_amount': taxAmount,
+          'discount_amount': discountAmount,
+          'tip_amount': tipAmount,
+          'total_amount': totalAmount,
+          'notes': notes,
+        })
+        .select()
+        .single()
+        .timeout(const Duration(seconds: 15));
+
+    final orderItems =
+        items
+            .expand(
+              (item) => _withMeta(
+                _withVariant(_buildOnlineRows(orderId, item), item),
+                item,
+                1,
+              ),
+            )
+            .toList();
+
+    try {
+      await _client
+          .from('order_items')
+          .insert(orderItems)
+          .timeout(const Duration(seconds: 15));
+    } catch (e) {
+      // Don't leave an item-less order behind. On a network error we keep it:
+      // the offline fallback reuses this id and the replay adds the items.
+      if (!isNetworkError(e)) {
+        try {
+          await _client.from('orders').delete().eq('id', orderId);
+        } catch (_) {}
+      }
+      rethrow;
+    }
+
+    final order = Order.fromMap(orderRow, items: items);
+
+    await _deductInventory(businessId, items);
+    await _local.upsertOrders([order]);
+
+    _ref.invalidate(productListProvider);
+
+    EventBus.instance.emit(AppEvents.orderPlaced, {
+      'order_id': order.id,
+      'business_id': businessId,
+    });
+
+    return order;
+  }
+
+  Future<Order> _placeOffline({
+    String? shiftId,
+    required String orderId,
+    required String businessId,
+    required List<CartItem> items,
+    String? tableId,
+    String? notes,
+    required double taxRate,
+    required double discountAmount,
+    double tipAmount = 0.0,
+    String? cashierId,
+    OrderType orderType = OrderType.walkIn,
+    String? customerName,
+  }) async {
+    final subtotal = items.fold<double>(0, (s, i) => s + i.total);
+    final taxAmount = subtotal * taxRate;
+    final totalAmount = subtotal + taxAmount - discountAmount + tipAmount;
+
+    final offlineId = orderId;
+    final now = DateTime.now();
+    final localOrderNumber = await _local.nextLocalOrderNumber(businessId);
+
+    final order = Order(
+      shiftId: shiftId,
+      id: offlineId,
+      businessId: businessId,
+      tableId: tableId,
+      cashierId: cashierId,
+      orderNumber: localOrderNumber,
+      orderType: tableId != null ? OrderType.walkIn : orderType,
+      customerName: customerName,
+      status: OrderStatus.pending,
+      subtotal: subtotal,
+      taxAmount: taxAmount,
+      discountAmount: discountAmount,
+      tipAmount: tipAmount,
+      totalAmount: totalAmount,
+      notes: notes,
+      createdAt: now,
+      items: items,
+    );
+
+    await _local.insertOfflineOrder(order);
+
+    final itemPayloads =
+        items
+            .expand(
+              (i) => _withMeta(_withVariant(_buildOfflineRows(i), i), i, 1),
+            )
+            .toList();
+
+    await _syncQueue.enqueue(
+      operation: 'insert_order',
+      tableName: 'orders',
+      recordId: offlineId,
+      payload: {
+        'id': offlineId,
+        'shift_id': shiftId,
+        'business_id': businessId,
+        'table_id': tableId,
+        'cashier_id': cashierId,
+        'order_type': tableId != null ? 'walk_in' : orderType.value,
+        'customer_name': customerName,
+        'status': 'pending',
+        'subtotal': subtotal,
+        'tax_amount': taxAmount,
+        'discount_amount': discountAmount,
+        'tip_amount': tipAmount,
+        'total_amount': totalAmount,
+        'notes': notes,
+        'created_at': now.toUtc().toIso8601String(),
+        'items': itemPayloads,
+      },
+    );
+
+    await _deductInventory(businessId, items);
+    _ref.read(localOrdersRevisionProvider.notifier).state++;
+
+    EventBus.instance.emit(AppEvents.orderPlaced, {
+      'order_id': order.id,
+      'business_id': businessId,
+    });
+
+    return order;
+  }
+
+  // â”€â”€ Update status â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  /// Appends [items] as a new round on an existing unpaid order.
+  /// Works offline: writes locally, then syncs now or queues for later.
+  Future<AppendResult> appendItems({
+    required String orderId,
+    required String businessId,
+    required List<CartItem> items,
+    double taxRate = 0.0,
+    bool reopenForKitchen = false,
+  }) async {
+    _requireAccess();
+    var paid = false, cancelled = false, maxRound = 1, checked = false;
+
+    final insertPending = await _local.isOrderPendingSync(orderId);
+    if (_isOnline && !insertPending) {
+      try {
+        final cur =
+            await _client
+                .from('orders')
+                .select('status, paid_at')
+                .eq('id', orderId)
+                .single();
+        paid = cur['paid_at'] != null;
+        cancelled = cur['status'] == 'cancelled';
+        final r = await _client
+            .from('order_items')
+            .select('round')
+            .eq('order_id', orderId)
+            .order('round', ascending: false)
+            .limit(1);
+        if ((r as List).isNotEmpty) maxRound = r.first['round'] as int;
+        checked = true;
+      } catch (e) {
+        if (!isNetworkError(e)) rethrow;
+        _ref.read(isOnlineProvider.notifier).state = false;
+      }
+    }
+    final info = await _local.getOrderAppendInfo(orderId);
+    if (!checked) {
+      if (info == null) throw Exception('Order not found on this device.');
+      paid = info.paid;
+      cancelled = info.cancelled;
+    }
+    // Local may hold rounds the server hasn't received yet.
+    if (info != null && info.maxRound > maxRound) maxRound = info.maxRound;
+    if (paid) throw Exception('This order is already paid.');
+    if (cancelled) throw Exception('This order was cancelled.');
+
+    final round = maxRound + 1;
+    final addSubtotal = items.fold<double>(0, (s, i) => s + i.total);
+    final addTax = addSubtotal * taxRate;
+
+    final rows =
+        [
+          for (final item in items)
+            ..._withMeta(
+              _withVariant(_buildOnlineRows(orderId, item), item),
+              item,
+              round,
+            ),
+        ].map((r) => {...r, 'id': const Uuid().v4()}).toList();
+
+    // 1. Local first, so the app shows it immediately and Pay sees it.
+    await _local.appendOrderItems(
+      orderId: orderId,
+      items: items.map((i) => i.withRound(round)).toList(),
+      addSubtotal: addSubtotal,
+      addTax: addTax,
+      reopen: reopenForKitchen,
+    );
+    await _deductInventory(businessId, items);
+
+    // 2. Server: sync now if possible, otherwise queue (same code path).
+    final payload = {
+      'order_id': orderId,
+      'business_id': businessId,
+      'items': rows,
+      'tax_rate': taxRate,
+      'reopen_for_kitchen': reopenForKitchen,
+    };
+    var queued = true;
+    if (_isOnline && !insertPending) {
+      try {
+        await _syncQueue.replayAppendOrderItems(payload);
+        queued = false;
+      } catch (e) {
+        debugPrint('[OrderService] appendItems online failed, queuing: $e');
+      }
+    }
+    if (queued) {
+      await _syncQueue.enqueue(
+        operation: 'append_order_items',
+        tableName: 'order_items',
+        recordId: orderId,
+        payload: payload,
+      );
+    }
+
+    invalidateOrderCache(_ref, orderId);
+    _ref.invalidate(productListProvider);
+    _ref.read(localOrdersRevisionProvider.notifier).state++;
+    EventBus.instance.emit(AppEvents.orderStatusChanged, {'order_id': orderId});
+    return AppendResult(round: round, queued: queued);
+  }
+
+  /// Kitchen: advance one round (pending â†’ preparing â†’ ready â†’ served).
+  Future<void> setRoundStatus({
+    required String orderId,
+    required int round,
+    required String status,
+  }) async {
+    final orderStatus = await _local.setRoundStatus(orderId, round, status);
+    final payload = {'order_id': orderId, 'round': round, 'status': status};
+    var queued = true;
+    final insertPending = await _local.isOrderPendingSync(orderId);
+    final hasQueued = (await _local.getOrderIdsWithPendingQueue()).contains(
+      orderId,
+    );
+    if (_isOnline && !insertPending && !hasQueued) {
+      try {
+        await _syncQueue.replayRoundStatus(payload);
+        queued = false;
+      } catch (e) {
+        debugPrint('[OrderService] setRoundStatus online failed, queuing: $e');
+      }
+    }
+    if (queued) {
+      await _syncQueue.enqueue(
+        operation: 'update_round_status',
+        tableName: 'order_items',
+        recordId: orderId,
+        payload: payload,
+      );
+      if (_isOnline) unawaited(_syncQueue.flushQueue());
+    }
+    invalidateOrderCache(_ref, orderId);
+    _ref.read(localOrdersRevisionProvider.notifier).state++;
+    EventBus.instance.emit(AppEvents.orderStatusChanged, {
+      'order_id': orderId,
+      'status': orderStatus,
+    });
+  }
+
+  Future<void> applyAdjustments({
+    required String orderId,
+    required double discount,
+    required double tip,
+  }) async {
+    await _local.updateOrderAdjustments(
+      orderId: orderId,
+      discount: discount,
+      tip: tip,
+    );
+    final payload = {'order_id': orderId, 'discount': discount, 'tip': tip};
+    var queued = true;
+    final insertPending = await _local.isOrderPendingSync(orderId);
+    if (_isOnline && !insertPending) {
+      try {
+        await _syncQueue.replayOrderAdjustments(payload);
+        queued = false;
+      } catch (e) {
+        debugPrint(
+          '[OrderService] applyAdjustments online failed, queuing: $e',
+        );
+      }
+    }
+    if (queued) {
+      await _syncQueue.enqueue(
+        operation: 'update_order_adjustments',
+        tableName: 'orders',
+        recordId: orderId,
+        payload: payload,
+      );
+    }
+    _ref.read(localOrdersRevisionProvider.notifier).state++;
+  }
+
+  Future<void> updateStatus(String orderId, OrderStatus status) async {
+    await _local.markOrderStatus(orderId, status);
+    final insertPending = await _local.isOrderPendingSync(orderId);
+    // If older changes for this order are still queued, go through the queue
+    // too, so they replay in order and can't overwrite this status later.
+    final hasQueued = (await _local.getOrderIdsWithPendingQueue()).contains(
+      orderId,
+    );
+
+    if (_isOnline && !insertPending && !hasQueued) {
+      try {
+        var upd = _client
+            .from('orders')
+            .update({
+              'status': status.value,
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', orderId);
+        // A cancelled (voided) order must never be revived by a late update.
+        if (status != OrderStatus.cancelled) {
+          upd = upd.neq('status', 'cancelled');
+        }
+        await upd;
+        EventBus.instance.emit(AppEvents.orderStatusChanged, {
+          'order_id': orderId,
+          'status': status.value,
+        });
+        return;
+      } catch (e) {
+        debugPrint('[OrderService] updateStatus online failed, queuing: $e');
+      }
+    }
+    await _syncQueue.enqueue(
+      operation: 'update_order_status',
+      tableName: 'orders',
+      recordId: orderId,
+      payload: {'status': status.value},
+    );
+    _ref.read(localOrdersRevisionProvider.notifier).state++;
+    EventBus.instance.emit(AppEvents.orderStatusChanged, {
+      'order_id': orderId,
+      'status': status.value,
+    });
+  }
+
+  // â”€â”€ Process payment â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<void> processPayment({
+    required String orderId,
+    required PaymentMethod method,
+    required double amountTendered,
+    required double changeAmount,
+    String? referenceNumber,
+  }) async {
+    await _processPaymentCore(
+      orderId: orderId,
+      method: method,
+      amountTendered: amountTendered,
+      changeAmount: changeAmount,
+      referenceNumber: referenceNumber,
+    );
+    await _completeIfNothingToCook(orderId);
+  }
+
+  Future<void> _processPaymentCore({
+    required String orderId,
+    required PaymentMethod method,
+    required double amountTendered,
+    required double changeAmount,
+    String? referenceNumber,
+  }) async {
+    final payload = {
+      'payment_method': method.value,
+      'amount_tendered': amountTendered,
+      'change_amount': changeAmount,
+      'reference_number': referenceNumber,
+      'paid_at': DateTime.now().toUtc().toIso8601String(),
+    };
+
+    final insertPending = await _local.isOrderPendingSync(orderId);
+    if (_isOnline && !insertPending) {
+      try {
+        final updated = await _client
+            .from('orders')
+            .update({
+              ...payload,
+              'updated_at': DateTime.now().toIso8601String(),
+            })
+            .eq('id', orderId)
+            .isFilter('paid_at', null) // only if nobody paid it first
+            .select('id');
+        if ((updated as List).isEmpty) throw AlreadyPaidException();
+
+        await _local.updateOrderPayment(
+          orderId: orderId,
+          method: method,
+          amountTendered: amountTendered,
+          changeAmount: changeAmount,
+          referenceNumber: referenceNumber,
+        );
+        return;
+      } catch (e) {
+        if (e is AlreadyPaidException) rethrow;
+        debugPrint('[OrderService] processPayment online failed, queuing: $e');
+      }
+    }
+
+    await _local.updateOrderPayment(
+      orderId: orderId,
+      method: method,
+      amountTendered: amountTendered,
+      changeAmount: changeAmount,
+      referenceNumber: referenceNumber,
+    );
+
+    await _syncQueue.enqueue(
+      operation: 'process_payment',
+      tableName: 'orders',
+      recordId: orderId,
+      payload: payload,
+    );
+  }
+
+  // â”€â”€ Process a SPLIT payment (Task 3) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  //
+  // Records N payment legs against one order. Does not replace
+  // processPayment â€” a normal single-method checkout still calls that
+  // unchanged. orders.payment_method/amount_tendered/change_amount are kept
+  // populated with the dominant leg for backward compatibility with any
+  // code reading those columns directly; order_payments is the real
+  // breakdown and is_split_payment marks the order as one to look up.
+  Future<List<OrderPayment>> processSplitPayment({
+    required String orderId,
+    required String businessId,
+    required List<PaymentSplitInput> payments,
+    double changeAmount = 0,
+  }) async {
+    final result = await _processSplitPaymentCore(
+      orderId: orderId,
+      businessId: businessId,
+      payments: payments,
+      changeAmount: changeAmount,
+    );
+    await _completeIfNothingToCook(orderId);
+    return result;
+  }
+
+  Future<List<OrderPayment>> _processSplitPaymentCore({
+    required String orderId,
+    required String businessId,
+    required List<PaymentSplitInput> payments,
+    double changeAmount = 0,
+  }) async {
+    assert(
+      payments.isNotEmpty,
+      'processSplitPayment requires at least one payment leg',
+    );
+
+    final now = DateTime.now();
+    final primary = payments.reduce((a, b) => b.amount > a.amount ? b : a);
+    final cashTendered = payments
+        .where((p) => p.method == PaymentMethod.cash)
+        .fold(0.0, (s, p) => s + p.amount);
+
+    // Order total isn't passed in here â€” caller (CheckoutService) already
+    // validated remaining <= 0 before calling this, so any excess is a
+    // genuine cash overpayment/change, not a data error.
+    final orderPayments =
+        payments
+            .map(
+              (p) => OrderPayment(
+                id: const Uuid().v4(),
+                orderId: orderId,
+                businessId: businessId,
+                method: p.method,
+                amount: p.amount,
+                referenceNumber: p.referenceNumber,
+                createdAt: now,
+              ),
+            )
+            .toList();
+
+    final rows = orderPayments.map((p) => p.toMap()).toList();
+
+    // Local write first â€” same pattern as processPayment.
+    await _local.insertOrderPayments(
+      rows,
+      orderId: orderId,
+      primaryMethod: primary.method,
+      amountTendered: cashTendered,
+      changeAmount: changeAmount,
+    );
+
+    final insertPending = await _local.isOrderPendingSync(orderId);
+    if (_isOnline && !insertPending) {
+      try {
+        final paidRows = await _client
+            .from('orders')
+            .update({
+              'payment_method': primary.method.value,
+              'amount_tendered': cashTendered,
+              'change_amount': changeAmount,
+              'is_split_payment': true,
+              'paid_at': now.toUtc().toIso8601String(),
+              'updated_at': now.toUtc().toIso8601String(),
+            })
+            .eq('id', orderId)
+            .isFilter('paid_at', null)
+            .select('id');
+        if ((paidRows as List).isEmpty) throw AlreadyPaidException();
+        await _client.from('order_payments').upsert(rows, onConflict: 'id');
+        return orderPayments;
+      } catch (e) {
+        if (e is AlreadyPaidException) rethrow;
+        debugPrint(
+          '[OrderService] processSplitPayment online failed, queuing: $e',
+        );
+      }
+    }
+
+    await _syncQueue.enqueue(
+      operation: 'process_split_payment',
+      tableName: 'order_payments',
+      recordId: orderId,
+      payload: {
+        'order_id': orderId,
+        'business_id': businessId,
+        'payments': rows,
+        'primary_method': primary.method.value,
+        'paid_at': now.toUtc().toIso8601String(),
+        'amount_tendered': cashTendered,
+        'change_amount': changeAmount,
+      },
+    );
+
+    return orderPayments;
+  }
+
+  /// Fetches the payment breakdown for an order â€” empty list for a normal
+  /// single-payment order (nothing was ever written to order_payments).
+  Future<List<OrderPayment>> getOrderPayments(String orderId) async {
+    if (_isOnline) {
+      try {
+        final rows = await _client
+            .from('order_payments')
+            .select()
+            .eq('order_id', orderId)
+            .order('created_at');
+        return (rows as List)
+            .map((r) => OrderPayment.fromMap(r as Map<String, dynamic>))
+            .toList();
+      } catch (e) {
+        debugPrint(
+          '[OrderService] getOrderPayments online failed, using cache: $e',
+        );
+      }
+    }
+    return _local.getOrderPayments(orderId);
+  }
+
+  // â”€â”€ Void a single item from an existing order â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  /// Voids [quantity] units of [productId] from [orderId].
+  ///
+  /// - Removes the order_item row locally and recalculates totals atomically.
+  /// - Reverses inventory for tracked products.
+  /// - If the order has no items left, status becomes [OrderStatus.cancelled].
+  /// - Persists a [VoidRecord] locally and syncs to Supabase when online,
+  ///   or enqueues for later sync when offline.
+  Future<VoidRecord> voidOrderItem({
+    required String orderId,
+    required String productId,
+    required String productName,
+    required double unitPrice,
+    required int quantity,
+    required String reason,
+    required String voidedByStaffId,
+    required String voidedByStaffName,
+    required String businessId,
+    bool trackInventory = false,
+    int currentStock = 0,
+    String? variantId,
+    int round = 1,
+  }) async {
+    _requireAccess();
+    final voidId = const Uuid().v4();
+    final subtotal = unitPrice * quantity;
+    final now = DateTime.now();
+
+    // 1. Persist locally â€” atomic transaction: insert void, delete item,
+    //    recalculate order totals (or cancel if last item).
+    await _local.voidOrderItem(
+      voidId: voidId,
+      variantId: variantId,
+      round: round,
+      orderId: orderId,
+      productId: productId,
+      productName: productName,
+      unitPrice: unitPrice,
+      quantity: quantity,
+      subtotal: subtotal,
+      reason: reason,
+      voidedByStaffId: voidedByStaffId,
+      voidedByStaffName: voidedByStaffName,
+    );
+
+    // 1b. Invalidate item cache so the stream re-fetches this order's items.
+    invalidateOrderCache(_ref, orderId);
+
+    // 2. Reverse inventory if the product tracks stock.
+    if (trackInventory) {
+      try {
+        final inventoryService = _ref.read(inventoryServiceProvider);
+        // variantId is non-null when the voided item was a variant sale.
+        // Re-read stock so a stale snapshot can't overwrite newer sales.
+        if (variantId != null) {
+          final fv =
+              (await _local.getVariantsForProduct(
+                productId,
+              )).where((v) => v.id == variantId).firstOrNull;
+          currentStock = fv?.stockQuantity ?? currentStock;
+        } else {
+          final fp =
+              (await _local.getProducts(
+                businessId,
+              )).where((p) => p.id == productId).firstOrNull;
+          currentStock = fp?.stockQuantity ?? currentStock;
+        }
+        if (variantId != null) {
+          await inventoryService.adjustVariantStock(
+            businessId: businessId,
+            productId: productId,
+            variantId: variantId,
+            quantityChange: quantity,
+            quantityBefore: currentStock,
+            action: 'void',
+          );
+        } else {
+          await inventoryService.adjustStock(
+            businessId: businessId,
+            productId: productId,
+            quantityChange: quantity,
+            quantityBefore: currentStock,
+            action: 'void',
+          );
+        }
+        _ref.invalidate(productListProvider);
+      } catch (e) {
+        debugPrint('[OrderService] Inventory reversal error (non-fatal): $e');
+      }
+    }
+
+    final voidRecord = VoidRecord(
+      id: voidId,
+      orderId: orderId,
+      productId: productId,
+      productName: productName,
+      unitPrice: unitPrice,
+      quantity: quantity,
+      subtotal: subtotal,
+      reason: reason,
+      voidedByStaffId: voidedByStaffId,
+      voidedByStaffName: voidedByStaffName,
+      voidedAt: now,
+    );
+
+    // 3. Sync to Supabase when online.
+    if (_isOnline) {
+      try {
+        // Remove the exact line first (round + quantity disambiguate repeats).
+        var find = _client
+            .from('order_items')
+            .select('id')
+            .eq('order_id', orderId)
+            .eq('product_id', productId)
+            .eq('round', round)
+            .eq('quantity', quantity);
+        find = find.isFilter('promo_group_id', null);
+        find =
+            variantId != null
+                ? find.eq('variant_id', variantId)
+                : find.isFilter('variant_id', null);
+        final target = await find.limit(1).maybeSingle();
+        if (target != null) {
+          await _client
+              .from('order_items')
+              .delete()
+              .eq('id', target['id'] as String);
+        }
+
+        // Then record the void (idempotent).
+        await _client.from('void_order_items').upsert(
+          {
+            ...voidRecord.toMap(),
+            if (variantId != null) 'variant_id': variantId,
+          },
+          onConflict: 'id',
+          ignoreDuplicates: true,
+        );
+
+        // Fetch remaining items to decide order fate
+        final remaining = await _client
+            .from('order_items')
+            .select('subtotal')
+            .eq('order_id', orderId);
+
+        if ((remaining as List).isEmpty) {
+          // No items left â€” cancel in Supabase
+          await _client
+              .from('orders')
+              .update({
+                'status': OrderStatus.cancelled.value,
+                'updated_at': now.toIso8601String(),
+              })
+              .eq('id', orderId);
+        } else {
+          // Recalculate totals in Supabase
+          final newSubtotal = remaining.fold<double>(
+            0,
+            (s, r) => s + (r['subtotal'] as num).toDouble(),
+          );
+
+          final orderRow =
+              await _client
+                  .from('orders')
+                  .select('tax_amount, discount_amount, subtotal, tip_amount')
+                  .eq('id', orderId)
+                  .single();
+
+          final oldSubtotal = (orderRow['subtotal'] as num).toDouble();
+          final existingTax = (orderRow['tax_amount'] as num).toDouble();
+          final existingDiscount =
+              (orderRow['discount_amount'] as num).toDouble();
+
+          final taxRate = oldSubtotal > 0 ? existingTax / oldSubtotal : 0.0;
+          final newTax = newSubtotal * taxRate;
+          final newDiscount = existingDiscount.clamp(0.0, newSubtotal);
+          final tip = (orderRow['tip_amount'] as num?)?.toDouble() ?? 0.0;
+          final newTotal = newSubtotal + newTax - newDiscount + tip;
+
+          await _client
+              .from('orders')
+              .update({
+                'subtotal': newSubtotal,
+                'tax_amount': newTax,
+                'discount_amount': newDiscount,
+                'total_amount': newTotal,
+                'updated_at': now.toIso8601String(),
+              })
+              .eq('id', orderId);
+        }
+
+        // Mark local void record as synced
+        await _local.markVoidSynced(voidId);
+
+        EventBus.instance.emit(AppEvents.orderStatusChanged, {
+          'order_id': orderId,
+        });
+
+        debugPrint('[OrderService] voidOrderItem synced to Supabase: $voidId');
+        return voidRecord;
+      } catch (e) {
+        debugPrint('[OrderService] voidOrderItem online failed, queuing: $e');
+        // Fall through to enqueue below
+      }
+    }
+
+    // 4. Offline (or online-failed) â€” enqueue for later sync.
+    await _syncQueue.enqueue(
+      operation: 'void_order_item',
+      tableName: 'void_order_items',
+      recordId: voidId,
+      payload: {
+        ...voidRecord.toMap(),
+        if (variantId != null) 'variant_id': variantId,
+        'track_inventory': trackInventory,
+        'current_stock': currentStock,
+        'business_id': businessId,
+        'round': round,
+      },
+    );
+
+    EventBus.instance.emit(AppEvents.orderStatusChanged, {'order_id': orderId});
+
+    debugPrint('[OrderService] voidOrderItem queued for sync: $voidId');
+    return voidRecord;
+  }
+
+  // â”€â”€ Void entire order â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<void> voidOrder({
+    required String orderId,
+    required String businessId,
+    required String reason,
+    required String voidedByStaffId,
+    required String voidedByStaffName,
+    required List<CartItem> items,
+  }) async {
+    _requireAccess();
+    final now = DateTime.now();
+
+    // 1. Cancel locally
+    await _local.markOrderStatus(orderId, OrderStatus.cancelled);
+
+    // 1b. Record void rows locally â€” one row per plain item, or a header
+    // + component rows per promo (_buildVoidRows), so getVoidedItemsForOrder
+    // has something to show and this survives offline regardless of when
+    // (or whether) the Supabase sync below succeeds.
+    final localVoidRows = <Map<String, dynamic>>[];
+    for (final item in items) {
+      for (final row in _buildVoidRows(item)) {
+        final id = const Uuid().v4();
+        localVoidRows.add({
+          'id': id,
+          'order_id': orderId,
+          ...row,
+          'reason': reason,
+          'voided_by_staff_id': voidedByStaffId,
+          'voided_by_staff_name': voidedByStaffName,
+          'voided_at': now.toUtc().toIso8601String(),
+          'synced': 0,
+        });
+      }
+    }
+    await _local.recordVoidedItems(localVoidRows);
+
+    // 1c. Invalidate item cache for this order.
+    invalidateOrderCache(_ref, orderId);
+
+    EventBus.instance.emit(AppEvents.orderStatusChanged, {
+      'order_id': orderId,
+      'status': 'cancelled',
+    });
+
+    // 2. Reverse inventory for all items
+    try {
+      final inventoryService = _ref.read(inventoryServiceProvider);
+      for (final item in items) {
+        if (item.isPromo) {
+          await _reversePromoComponents(businessId, item, inventoryService);
+          continue;
+        }
+        if (!item.product.trackInventory) continue;
+        if (item.selectedVariant != null) {
+          final freshVariants = await _local.getVariantsForProduct(
+            item.product.id,
+          );
+          final freshVariant =
+              freshVariants
+                  .where((v) => v.id == item.selectedVariant!.id)
+                  .firstOrNull;
+          await inventoryService.adjustVariantStock(
+            businessId: businessId,
+            productId: item.product.id,
+            variantId: item.selectedVariant!.id,
+            quantityChange: item.quantity,
+            quantityBefore:
+                freshVariant?.stockQuantity ??
+                item.selectedVariant!.stockQuantity,
+            action: 'void',
+          );
+        } else {
+          final freshProducts = await _local.getProducts(businessId);
+          final freshProduct =
+              freshProducts.where((p) => p.id == item.product.id).firstOrNull;
+          await inventoryService.adjustStock(
+            businessId: businessId,
+            productId: item.product.id,
+            quantityChange: item.quantity,
+            quantityBefore:
+                freshProduct?.stockQuantity ?? item.product.stockQuantity,
+            action: 'void',
+          );
+        }
+      }
+      _ref.invalidate(productListProvider);
+    } catch (e) {
+      debugPrint('[OrderService] voidOrder inventory reversal error: $e');
+    }
+
+    // 3. Sync or enqueue
+    if (_isOnline) {
+      try {
+        await _client
+            .from('orders')
+            .update({
+              'status': OrderStatus.cancelled.value,
+              'notes': reason,
+              'updated_at': now.toIso8601String(),
+            })
+            .eq('id', orderId);
+
+        // Void each item row in Supabase â€” header (promo money) +
+        // component rows for a promo line, same pattern as order_items.
+        // Reuses the ids already written locally so both sides agree,
+        // and marks each row synced once its insert succeeds.
+        for (final localRow in localVoidRows) {
+          final id = localRow['id'] as String;
+          await _client.from('void_order_items').insert({
+            for (final e in localRow.entries)
+              if (e.key != 'synced') e.key: e.value,
+          });
+          await _local.markVoidSynced(id);
+        }
+
+        // Void the receipt if one exists
+        await _client
+            .from('receipts')
+            .update({
+              'is_voided': true,
+              'voided_at': now.toUtc().toIso8601String(),
+              'voided_by': voidedByStaffId,
+              'void_reason': reason,
+              'updated_at': now.toIso8601String(),
+            })
+            .eq('order_id', orderId)
+            .eq('is_voided', false);
+
+        debugPrint('[OrderService] voidOrder synced: $orderId');
+        return;
+      } catch (e) {
+        debugPrint('[OrderService] voidOrder online failed, queuing: $e');
+      }
+    }
+
+    // Offline path
+    await _syncQueue.enqueue(
+      operation: 'void_order',
+      tableName: 'orders',
+      recordId: orderId,
+      idempotencyKey: '${orderId}_void',
+      payload: {
+        'order_id': orderId,
+        'business_id': businessId,
+        'reason': reason,
+        'voided_by_staff_id': voidedByStaffId,
+        'voided_by_staff_name': voidedByStaffName,
+        'voided_at': now.toUtc().toIso8601String(),
+        'items': localVoidRows,
+      },
+    );
+
+    debugPrint('[OrderService] voidOrder queued: $orderId');
+  }
+
+  // â”€â”€ Fetch single order â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<Order> fetchOrderWithItems(String orderId) async {
+    // If this order has queued changes (e.g. a round that hasn't synced),
+    // the local copy is newer than the server's.
+    final queued = await _local.getOrderIdsWithPendingQueue();
+    final unsynced = await _local.isOrderPendingSync(orderId);
+    final preferLocal = queued.contains(orderId) || unsynced;
+    if (_isOnline && !preferLocal) {
+      try {
+        final orderRow =
+            await _client.from('orders').select().eq('id', orderId).single();
+
+        final itemRows = await _client
+            .from('order_items')
+            .select(
+              '*, products(id, name, price, track_inventory, stock_quantity, business_id, is_available, is_active, send_to_kitchen), product_variants(id, product_id, name, price_delta, cost_price, stock_quantity, is_active)',
+            )
+            .eq('order_id', orderId);
+
+        final cartItems = _rowsToCartItems(
+          (itemRows as List).cast<Map<String, dynamic>>(),
+        );
+
+        return Order.fromMap(orderRow, items: cartItems);
+      } catch (e) {
+        debugPrint(
+          '[OrderService] fetchOrderWithItems online failed, using cache: $e',
+        );
+      }
+    }
+
+    final profile = await _ref.read(profileProvider.future);
+    final businessId = profile?.businessId ?? '';
+    final orders = await _local.getOrders(businessId);
+    final cached = orders.where((o) => o.id == orderId).firstOrNull;
+    if (cached != null) return cached;
+    throw Exception('Order $orderId not found in local cache');
+  }
+
+  /// After payment: if every item is already served (nothing for the kitchen
+  /// to do), the order is finished. Without this, retail-only orders stay
+  /// "pending" forever because only the kitchen advances status.
+  Future<void> _completeIfNothingToCook(String orderId) async {
+    try {
+      final order = await fetchOrderWithItems(orderId);
+      if (order.status == OrderStatus.completed ||
+          order.status == OrderStatus.cancelled) {
+        return;
+      }
+      if (order.items.isNotEmpty &&
+          order.items.every((i) => i.kitchenStatus == 'served')) {
+        await updateStatus(orderId, OrderStatus.completed);
+      }
+    } catch (e) {
+      debugPrint('[OrderService] completeIfNothingToCook (non-fatal): $e');
+    }
+  }
+
+  // â”€â”€ Cost resolution â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  double _effectiveCost(CartItem item) => item.costAtSale;
+
+  // â”€â”€ Promo â†’ order_items expansion â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  //
+  // A promo cart line becomes N+1 rows sharing one promo_group_id:
+  //   - one header row (product_id = null, carries the actual money â€”
+  //     unit_price/subtotal/cost) so revenue isn't double-counted
+  //   - one row per underlying product (product_id = real product, quantity
+  //     = component qty Ã— cart qty, unit_price/subtotal = 0) so inventory
+  //     deduction and future kitchen/receipt grouping have something to key
+  //     off. Supabase order_items has no variant_id column, so a component's
+  //     variant is folded into product_name here.
+
+  /// Row shape for a void record. Mirrors order_items' own header+component
+  /// pattern now that void_order_items has promo_id/promo_group_id and a
+  /// nullable product_id: a promo void is one header row (product_id null,
+  /// carries the real refunded amount) plus one row per real component
+  /// (zero money) for the audit trail â€” so void_order_items' subtotal sum
+  /// matches the order total again, and "what was voided" is still fully
+  /// itemized.
+  List<Map<String, dynamic>> _buildVoidRows(CartItem item) {
+    if (!item.isPromo) {
+      return [
+        {
+          'product_id': item.isServiceLine ? null : item.product.id,
+          'product_name': item.product.name,
+          'unit_price': item.effectivePrice,
+          'quantity': item.quantity,
+          'subtotal': item.total,
+        },
+      ];
+    }
+    final groupId = const Uuid().v4();
+    return [
+      {
+        'product_id': null,
+        'product_name': item.product.name,
+        'unit_price': item.effectivePrice,
+        'quantity': item.quantity,
+        'subtotal': item.total,
+        'promo_id': item.promoId,
+        'promo_group_id': groupId,
+      },
+      for (final c in item.promoComponents!)
+        {
+          'product_id': c.productId,
+          'product_name':
+              c.variantName != null
+                  ? '${c.productName} (${c.variantName})'
+                  : c.productName,
+          'unit_price': 0,
+          'quantity': c.quantity * item.quantity,
+          'subtotal': 0,
+          'promo_id': item.promoId,
+          'promo_group_id': groupId,
+        },
+    ];
+  }
+
+  List<Map<String, dynamic>> _buildOnlineRows(String orderId, CartItem item) {
+    if (!item.isPromo) {
+      return [
+        {
+          'order_id': orderId,
+          'product_id': item.product.id,
+          'product_name': item.product.name,
+          'unit_price': item.effectivePrice,
+          'cost_price': item.costAtSale,
+          'quantity': item.quantity,
+          'subtotal': item.total,
+          'cost_at_sale': _effectiveCost(item),
+          'notes': item.notes,
+        },
+      ];
+    }
+    final groupId = const Uuid().v4();
+    return [
+      {
+        'order_id': orderId,
+        'product_id': null,
+        'product_name': item.product.name,
+        'unit_price': item.effectivePrice,
+        'cost_price': item.costAtSale,
+        'quantity': item.quantity,
+        'subtotal': item.total,
+        'cost_at_sale': _effectiveCost(item),
+        'notes': item.notes,
+        'promo_id': item.promoId,
+        'promo_group_id': groupId,
+      },
+      for (final c in item.promoComponents!)
+        {
+          'order_id': orderId,
+          'product_id': c.productId,
+          'product_name':
+              c.variantName != null
+                  ? '${c.productName} (${c.variantName})'
+                  : c.productName,
+          'unit_price': 0,
+          'cost_price': 0,
+          'quantity': c.quantity * item.quantity,
+          'subtotal': 0,
+          'cost_at_sale': 0,
+          'notes': null,
+          'promo_id': item.promoId,
+          'promo_group_id': groupId,
+        },
+    ];
+  }
+
+  List<Map<String, dynamic>> _buildOfflineRows(CartItem item) {
+    if (!item.isPromo) {
+      return [
+        {
+          'product_id': item.product.id,
+          'product_name': item.product.name,
+          'unit_price': item.effectivePrice,
+          'quantity': item.quantity,
+          'subtotal': item.total,
+          'cost_at_sale': _effectiveCost(item),
+          'notes': item.notes,
+        },
+      ];
+    }
+    final groupId = const Uuid().v4();
+    return [
+      {
+        'product_id': null,
+        'product_name': item.product.name,
+        'unit_price': item.effectivePrice,
+        'quantity': item.quantity,
+        'subtotal': item.total,
+        'cost_at_sale': _effectiveCost(item),
+        'notes': item.notes,
+        'promo_id': item.promoId,
+        'promo_group_id': groupId,
+      },
+      for (final c in item.promoComponents!)
+        {
+          'product_id': c.productId,
+          'product_name':
+              c.variantName != null
+                  ? '${c.productName} (${c.variantName})'
+                  : c.productName,
+          'unit_price': 0,
+          'quantity': c.quantity * item.quantity,
+          'subtotal': 0,
+          'cost_at_sale': 0,
+          'notes': null,
+          'promo_id': item.promoId,
+          'promo_group_id': groupId,
+        },
+    ];
+  }
+
+  /// Stamps round on every row and the per-item discount on the line's main
+  /// row (index 0: the plain item or the promo header).
+  List<Map<String, dynamic>> _withMeta(
+    List<Map<String, dynamic>> rows,
+    CartItem item,
+    int round,
+  ) {
+    return [
+      for (var i = 0; i < rows.length; i++)
+        {
+          ...rows[i],
+          'round': round,
+          'kitchen_status': item.hasKitchenWork ? 'pending' : 'served',
+          'line_kind': i == 0 ? item.lineKind : 'item',
+          'guest_package_id': i == 0 ? item.guestPackageId : null,
+          if (i == 0 && item.isServiceLine) 'product_id': null,
+          'discount_amount': i == 0 ? item.discountAmount : 0,
+          'discount_type': i == 0 ? item.discountType.name : 'fixed',
+        },
+    ];
+  }
+
+  /// Adds variant_id to the rows built above: the plain item's chosen
+  /// variant, or each promo component's variant (row 0 is the promo header).
+  List<Map<String, dynamic>> _withVariant(
+    List<Map<String, dynamic>> rows,
+    CartItem item,
+  ) {
+    if (item.isPromo) {
+      final comps = item.promoComponents!;
+      return [
+        for (var i = 0; i < rows.length; i++)
+          i == 0 ? rows[i] : {...rows[i], 'variant_id': comps[i - 1].variantId},
+      ];
+    }
+    return [
+      {...rows.first, 'variant_id': item.selectedVariant?.id},
+    ];
+  }
+
+  // â”€â”€ Inventory deductionâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<void> _deductInventory(String businessId, List<CartItem> items) async {
+    try {
+      final inventoryService = _ref.read(inventoryServiceProvider);
+      for (final item in items) {
+        if (item.isPromo) {
+          await _deductPromoComponents(businessId, item, inventoryService);
+          continue;
+        }
+        if (!item.product.trackInventory) continue;
+
+        if (item.selectedVariant != null) {
+          final freshVariants = await _local.getVariantsForProduct(
+            item.product.id,
+          );
+          final freshVariant =
+              freshVariants
+                  .where((v) => v.id == item.selectedVariant!.id)
+                  .firstOrNull;
+          final quantityBefore =
+              freshVariant?.stockQuantity ??
+              item.selectedVariant!.stockQuantity;
+          await inventoryService.adjustVariantStock(
+            businessId: businessId,
+            productId: item.product.id,
+            variantId: item.selectedVariant!.id,
+            quantityChange: -item.quantity,
+            quantityBefore: quantityBefore,
+            action: 'sale',
+          );
+        } else {
+          final freshProducts = await _local.getProducts(businessId);
+          final freshProduct =
+              freshProducts.where((p) => p.id == item.product.id).firstOrNull;
+          final quantityBefore =
+              freshProduct?.stockQuantity ?? item.product.stockQuantity;
+          await inventoryService.adjustStock(
+            businessId: businessId,
+            productId: item.product.id,
+            quantityChange: -item.quantity,
+            quantityBefore: quantityBefore,
+            action: 'sale',
+          );
+        }
+      }
+      _ref.invalidate(productListProvider);
+    } catch (e) {
+      debugPrint('[OrderService] Inventory deduction error (non-fatal): $e');
+    }
+  }
+
+  Future<void> _reversePromoComponents(
+    String businessId,
+    CartItem promoItem,
+    dynamic inventoryService,
+  ) async {
+    for (final c in promoItem.promoComponents!) {
+      if (!c.trackInventory) continue;
+      final totalQty = c.quantity * promoItem.quantity;
+
+      if (c.variantId != null) {
+        final freshVariants = await _local.getVariantsForProduct(c.productId);
+        final freshVariant =
+            freshVariants.where((v) => v.id == c.variantId).firstOrNull;
+        await inventoryService.adjustVariantStock(
+          businessId: businessId,
+          productId: c.productId,
+          variantId: c.variantId!,
+          quantityChange: totalQty,
+          quantityBefore: freshVariant?.stockQuantity ?? 0,
+          action: 'void',
+        );
+      } else {
+        final freshProducts = await _local.getProducts(businessId);
+        final freshProduct =
+            freshProducts.where((p) => p.id == c.productId).firstOrNull;
+        await inventoryService.adjustStock(
+          businessId: businessId,
+          productId: c.productId,
+          quantityChange: totalQty,
+          quantityBefore: freshProduct?.stockQuantity ?? 0,
+          action: 'void',
+        );
+      }
+    }
+  }
+
+  Future<void> _deductPromoComponents(
+    String businessId,
+    CartItem promoItem,
+    dynamic inventoryService,
+  ) async {
+    for (final c in promoItem.promoComponents!) {
+      if (!c.trackInventory) continue;
+      final totalQty = c.quantity * promoItem.quantity;
+
+      if (c.variantId != null) {
+        final freshVariants = await _local.getVariantsForProduct(c.productId);
+        final freshVariant =
+            freshVariants.where((v) => v.id == c.variantId).firstOrNull;
+        await inventoryService.adjustVariantStock(
+          businessId: businessId,
+          productId: c.productId,
+          variantId: c.variantId!,
+          quantityChange: -totalQty,
+          quantityBefore: freshVariant?.stockQuantity ?? 0,
+          action: 'sale',
+        );
+      } else {
+        final freshProducts = await _local.getProducts(businessId);
+        final freshProduct =
+            freshProducts.where((p) => p.id == c.productId).firstOrNull;
+        await inventoryService.adjustStock(
+          businessId: businessId,
+          productId: c.productId,
+          quantityChange: -totalQty,
+          quantityBefore: freshProduct?.stockQuantity ?? 0,
+          action: 'sale',
+        );
+      }
+    }
+  }
+}
+
+===== lib\features\tables\open_tab_provider.dart =====
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/models/order.dart';
+
+class OpenTab {
+  final String orderId;
+  final int orderNumber;
+
+  /// Null for a ticket with no table (walk-in / takeout).
+  final String? tableName;
+  final String? customerName;
+  final double existingTotal;
+
+  const OpenTab({
+    required this.orderId,
+    required this.orderNumber,
+    this.tableName,
+    this.customerName,
+    required this.existingTotal,
+  });
+  String get displayNumber => formatOrderNumber(orderNumber);
+
+  String get label =>
+      tableName != null
+          ? 'Table $tableName'
+          : (customerName?.isNotEmpty == true
+              ? customerName!
+              : 'Walk-in ticket');
+}
+
+/// Non-null while the cashier is adding a new round to an existing order.
+final openTabProvider = StateProvider<OpenTab?>((ref) => null);
+
+===== lib\features\tables\table_provider.dart =====
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../features/auth/auth_provider.dart';
+import 'package:flutter/foundation.dart';
+import '../../core/models/order.dart';
+import '../../core/services/local_db_service.dart';
+
+enum TableStatus { available, occupied, reserved }
+
+class TableEntry {
+  final String name;
+  final String? uuid;
+  final TableStatus status;
+  final String? orderId;
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+
+  const TableEntry({
+    required this.name,
+    this.uuid,
+    this.status = TableStatus.available,
+    this.orderId,
+    this.x = 0,
+    this.y = 0,
+    this.w = 80,
+    this.h = 80,
+  });
+
+  TableEntry copyWith({
+    String? uuid,
+    TableStatus? status,
+    String? orderId,
+    bool clearOrder = false,
+    double? x,
+    double? y,
+    double? w,
+    double? h,
+  }) {
+    return TableEntry(
+      name: name,
+      uuid: uuid ?? this.uuid,
+      status: status ?? this.status,
+      orderId: clearOrder ? null : (orderId ?? this.orderId),
+      x: x ?? this.x,
+      y: y ?? this.y,
+      w: w ?? this.w,
+      h: h ?? this.h,
+    );
+  }
+}
+
+class TableState {
+  final List<TableEntry> tables;
+  final String? selectedTableName;
+  final bool isLoading;
+
+  const TableState({
+    required this.tables,
+    this.selectedTableName,
+    this.isLoading = false,
+  });
+
+  TableState copyWith({
+    List<TableEntry>? tables,
+    String? selectedTableName,
+    bool clearSelection = false,
+    bool? isLoading,
+  }) {
+    return TableState(
+      tables: tables ?? this.tables,
+      selectedTableName:
+          clearSelection ? null : selectedTableName ?? this.selectedTableName,
+      isLoading: isLoading ?? this.isLoading,
+    );
+  }
+
+  String? uuidForTable(String name) {
+    try {
+      return tables.firstWhere((t) => t.name == name).uuid;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? tableNameForUuid(String uuid) {
+    try {
+      return tables.firstWhere((t) => t.uuid == uuid).name;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class TableNotifier extends StateNotifier<TableState> {
+  final SupabaseClient _client;
+  final String? _businessId;
+
+  TableNotifier({required SupabaseClient client, required String? businessId})
+    : _client = client,
+      _businessId = businessId,
+      super(const TableState(tables: [], isLoading: true)) {
+    if (businessId != null) _loadTables();
+  }
+  /// Soft-hides a table (is_active = false) so historical orders keep their
+  /// reference. Returns null on success, or a message to show the user.
+  Future<String?> deleteTable(String uuid) async {
+    try {
+      final rows = await _client
+          .from('restaurant_tables')
+          .update({'is_active': false})
+          .eq('id', uuid)
+          .select('id');
+      if ((rows as List).isEmpty) {
+        return 'Could not hide the table. It was not found or you do not have permission.';
+      }
+    } catch (e) {
+      return 'Could not hide the table: $e';
+    }
+    await _loadTables();
+    return null;
+  }
+
+  List<TableEntry> _parseRows(List rows) =>
+      rows.map((r) {
+        final row = Map<String, dynamic>.from(r as Map);
+        final meta = (row['metadata'] as Map?)?.cast<String, dynamic>() ?? {};
+        final openOrder =
+            (row['orders'] as List?)
+                ?.cast<Map<String, dynamic>>()
+                .where(
+                  (o) => o['paid_at'] == null && o['status'] != 'cancelled',
+                )
+                .firstOrNull;
+        return TableEntry(
+          name: row['table_number'].toString(),
+          uuid: row['id'] as String,
+          // Occupied = has a real open order. The is_occupied flag goes
+          // stale whenever the fire-and-forget update fails.
+          status:
+              openOrder != null ? TableStatus.occupied : TableStatus.available,
+          x: (meta['x'] as num?)?.toDouble() ?? 0,
+          y: (meta['y'] as num?)?.toDouble() ?? 0,
+          w: (meta['w'] as num?)?.toDouble() ?? 80,
+          h: (meta['h'] as num?)?.toDouble() ?? 80,
+          orderId: openOrder?['id'] as String?,
+        );
+      }).toList();
+
+  Future<void> _loadTables() async {
+    if (_businessId == null) return;
+    final local = LocalDbService();
+    final key = 'tables:$_businessId';
+    state = state.copyWith(isLoading: true);
+    try {
+      final tableRows = await _client
+          .from('restaurant_tables')
+          .select('id, table_number, is_occupied, metadata')
+          .eq('business_id', _businessId)
+          .eq('is_active', true)
+          .order('table_number')
+          .timeout(const Duration(seconds: 8));
+      // Only open orders (uses your idx_orders_open_tickets index).
+      final openRows = await _client
+          .from('orders')
+          .select('id, status, paid_at, table_id')
+          .eq('business_id', _businessId)
+          .isFilter('paid_at', null)
+          .neq('status', 'cancelled')
+          .not('table_id', 'is', null)
+          .timeout(const Duration(seconds: 8));
+      final byTable = <String, List<Map<String, dynamic>>>{};
+      for (final o in openRows as List) {
+        final m = Map<String, dynamic>.from(o as Map);
+        byTable.putIfAbsent(m['table_id'] as String, () => []).add(m);
+      }
+      final rows = [
+        for (final t in tableRows as List)
+          {
+            ...Map<String, dynamic>.from(t as Map),
+            'orders': byTable[(t)['id']] ?? <Map<String, dynamic>>[],
+          },
+      ];
+      await local.setKv(key, rows);
+      state = state.copyWith(
+        tables: _parseRows(rows as List),
+        isLoading: false,
+      );
+    } catch (e) {
+      debugPrint('[Tables] load failed, using cache: $e');
+      final cached = await local.getKv(key);
+      var tables = cached is List ? _parseRows(cached) : <TableEntry>[];
+      tables = await _overlayLocalOccupancy(tables, local);
+      state = state.copyWith(tables: tables, isLoading: false);
+    }
+  }
+
+  /// Offline: work out which tables are occupied from local unpaid orders.
+  Future<List<TableEntry>> _overlayLocalOccupancy(
+    List<TableEntry> tables,
+    LocalDbService local,
+  ) async {
+    try {
+      final orders = await local.getOrders(_businessId!);
+      final byId = {for (final o in orders) o.id: o};
+      final open = <String, Order>{};
+      for (final o in orders) {
+        if (o.tableId == null || o.paidAt != null) continue;
+        if (o.status == OrderStatus.cancelled) continue;
+        open.putIfAbsent(o.tableId!, () => o); // newest first
+      }
+      return [
+        for (final t in tables)
+          if (t.uuid != null && open.containsKey(t.uuid))
+            t.copyWith(status: TableStatus.occupied, orderId: open[t.uuid]!.id)
+          else if (t.orderId != null && byId[t.orderId] != null)
+            t.copyWith(status: TableStatus.available, clearOrder: true)
+          else
+            t,
+      ];
+    } catch (_) {
+      return tables;
+    }
+  }
+
+  Future<void> refresh() => _loadTables();
+
+  void selectTable(String name) {
+    if (state.selectedTableName == name) {
+      state = state.copyWith(clearSelection: true);
+    } else {
+      state = state.copyWith(selectedTableName: name);
+    }
+  }
+
+  void clearSelection() => state = state.copyWith(clearSelection: true);
+
+  void occupyTable(String name, String orderId) {
+    state = state.copyWith(
+      tables: [
+        for (final t in state.tables)
+          if (t.name == name)
+            t.copyWith(status: TableStatus.occupied, orderId: orderId)
+          else
+            t,
+      ],
+    );
+    _updateOccupied(name, occupied: true);
+  }
+
+  void freeTable(String name) {
+    state = state.copyWith(
+      tables: [
+        for (final t in state.tables)
+          if (t.name == name)
+            t.copyWith(status: TableStatus.available, clearOrder: true)
+          else
+            t,
+      ],
+      clearSelection: state.selectedTableName == name,
+    );
+    _updateOccupied(name, occupied: false);
+  }
+
+  void moveTable(String name, double x, double y) {
+    state = state.copyWith(
+      tables: [
+        for (final t in state.tables)
+          if (t.name == name) t.copyWith(x: x, y: y) else t,
+      ],
+    );
+  }
+
+  Future<void> saveLayout() async {
+    if (_businessId == null) return;
+    for (final t in state.tables) {
+      if (t.uuid == null) continue;
+      try {
+        await _client
+            .from('restaurant_tables')
+            .update({
+              'metadata': {'x': t.x, 'y': t.y, 'w': t.w, 'h': t.h},
+            })
+            .eq('id', t.uuid!);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _updateOccupied(String name, {required bool occupied}) async {
+    if (_businessId == null) return;
+    try {
+      await _client
+          .from('restaurant_tables')
+          .update({'is_occupied': occupied})
+          .eq('business_id', _businessId)
+          .eq('table_number', name);
+    } catch (_) {}
+  }
+}
+
+final tableProvider = StateNotifierProvider<TableNotifier, TableState>((ref) {
+  final client = ref.watch(supabaseClientProvider);
+  final businessId = ref.watch(
+    profileProvider.select((p) => p.value?.businessId),
+  );
+  return TableNotifier(client: client, businessId: businessId);
+});
+
+final selectedTableProvider = Provider<String?>((ref) {
+  return ref.watch(tableProvider).selectedTableName;
+});
+
+===== lib\core\models\order.dart =====
+
+// lib/core/models/order.dart
+import 'cart_item.dart';
+
+enum OrderType { walkIn, takeOut, delivery }
+
+enum OrderStatus { pending, preparing, ready, completed, cancelled }
+
+enum PaymentMethod { cash, card, gcash, maya, credit }
+
+extension OrderTypeX on OrderType {
+  String get value => switch (this) {
+    OrderType.walkIn => 'walk_in',
+    OrderType.takeOut => 'take_out',
+    OrderType.delivery => 'delivery',
+  };
+  static OrderType fromString(String v) => switch (v) {
+    'take_out' => OrderType.takeOut,
+    'delivery' => OrderType.delivery,
+    _ => OrderType.walkIn,
+  };
+}
+
+extension OrderStatusX on OrderStatus {
+  String get value => switch (this) {
+    OrderStatus.pending => 'pending',
+    OrderStatus.preparing => 'preparing',
+    OrderStatus.ready => 'ready',
+    OrderStatus.completed => 'completed',
+    OrderStatus.cancelled => 'cancelled',
+  };
+  static OrderStatus fromString(String v) => switch (v) {
+    'preparing' => OrderStatus.preparing,
+    'ready' => OrderStatus.ready,
+    'completed' => OrderStatus.completed,
+    'cancelled' => OrderStatus.cancelled,
+    _ => OrderStatus.pending,
+  };
+}
+
+extension PaymentMethodX on PaymentMethod {
+  String get value => switch (this) {
+    PaymentMethod.cash => 'cash',
+    PaymentMethod.card => 'card',
+    PaymentMethod.gcash => 'gcash',
+    PaymentMethod.maya => 'maya',
+    PaymentMethod.credit => 'credit',
+  };
+  static PaymentMethod fromString(String v) => switch (v) {
+    'card' => PaymentMethod.card,
+    'gcash' => PaymentMethod.gcash,
+    'maya' => PaymentMethod.maya,
+    'credit' => PaymentMethod.credit,
+    _ => PaymentMethod.cash,
+  };
+}
+
+class Order {
+  final String id;
+  final String businessId;
+  final String? tableId;
+  final String? cashierId;
+  final String? shiftId;
+  final int orderNumber;
+  final OrderType orderType;
+  final OrderStatus status;
+  final double subtotal;
+  final double taxAmount;
+  final double discountAmount;
+  final double tipAmount;
+  final double totalAmount;
+  final PaymentMethod? paymentMethod;
+  final double? amountTendered;
+  final double? changeAmount;
+  final String? referenceNumber;
+  final bool isSplitPayment;
+  final String? customerName;
+  final String? notes;
+  final DateTime? paidAt;
+  final DateTime createdAt;
+
+  // Local-only: populated from order_items join
+  final List<CartItem> items;
+
+  const Order({
+    required this.id,
+    required this.businessId,
+    this.tableId,
+    this.cashierId,
+    this.shiftId,
+    required this.orderNumber,
+    this.orderType = OrderType.walkIn,
+    this.status = OrderStatus.pending,
+    required this.subtotal,
+    this.taxAmount = 0,
+    this.discountAmount = 0,
+    this.tipAmount = 0,
+    required this.totalAmount,
+    this.paymentMethod,
+    this.amountTendered,
+    this.changeAmount,
+    this.referenceNumber,
+    this.isSplitPayment = false,
+    this.customerName,
+    this.notes,
+    this.paidAt,
+    required this.createdAt,
+    this.items = const [],
+  });
+
+  double get total => totalAmount;
+
+  /// Formatted order number for display (e.g. "#0042").
+  String get displayNumber => formatOrderNumber(orderNumber);
+
+  /// Unpaid and not cancelled = an open ticket.
+  bool get isOpenTicket => paidAt == null && status != OrderStatus.cancelled;
+
+  Order copyWith({
+    String? id,
+    String? businessId,
+    String? tableId,
+    String? cashierId,
+    String? shiftId,
+    int? orderNumber,
+    OrderType? orderType,
+    OrderStatus? status,
+    double? subtotal,
+    double? taxAmount,
+    double? discountAmount,
+    double? tipAmount,
+    double? totalAmount,
+    PaymentMethod? paymentMethod,
+    double? amountTendered,
+    double? changeAmount,
+    String? referenceNumber,
+    bool? isSplitPayment,
+    String? customerName,
+    String? notes,
+    DateTime? paidAt,
+    DateTime? createdAt,
+    List<CartItem>? items,
+  }) {
+    return Order(
+      id: id ?? this.id,
+      businessId: businessId ?? this.businessId,
+      tableId: tableId ?? this.tableId,
+      cashierId: cashierId ?? this.cashierId,
+      shiftId: shiftId ?? this.shiftId,
+      orderNumber: orderNumber ?? this.orderNumber,
+      orderType: orderType ?? this.orderType,
+      status: status ?? this.status,
+      subtotal: subtotal ?? this.subtotal,
+      taxAmount: taxAmount ?? this.taxAmount,
+      discountAmount: discountAmount ?? this.discountAmount,
+      tipAmount: tipAmount ?? this.tipAmount,
+      totalAmount: totalAmount ?? this.totalAmount,
+      paymentMethod: paymentMethod ?? this.paymentMethod,
+      amountTendered: amountTendered ?? this.amountTendered,
+      changeAmount: changeAmount ?? this.changeAmount,
+      referenceNumber: referenceNumber ?? this.referenceNumber,
+      isSplitPayment: isSplitPayment ?? this.isSplitPayment,
+      customerName: customerName ?? this.customerName,
+      notes: notes ?? this.notes,
+      paidAt: paidAt ?? this.paidAt,
+      createdAt: createdAt ?? this.createdAt,
+      items: items ?? this.items,
+    );
+  }
+
+  factory Order.fromMap(
+    Map<String, dynamic> map, {
+    List<CartItem> items = const [],
+  }) {
+    return Order(
+      id: map['id'] as String,
+      businessId: map['business_id'] as String,
+      tableId: map['table_id'] as String?,
+      cashierId: map['cashier_id'] as String?,
+      shiftId: map['shift_id'] as String?,
+      orderNumber: map['order_number'] as int,
+      orderType: OrderTypeX.fromString(
+        map['order_type'] as String? ?? 'walk_in',
+      ),
+      status: OrderStatusX.fromString(map['status'] as String? ?? 'pending'),
+      subtotal: (map['subtotal'] as num).toDouble(),
+      taxAmount: (map['tax_amount'] as num).toDouble(),
+      discountAmount: (map['discount_amount'] as num).toDouble(),
+      tipAmount: (map['tip_amount'] as num?)?.toDouble() ?? 0.0,
+      totalAmount: (map['total_amount'] as num).toDouble(),
+      paymentMethod:
+          map['payment_method'] != null
+              ? PaymentMethodX.fromString(map['payment_method'] as String)
+              : null,
+      amountTendered: (map['amount_tendered'] as num?)?.toDouble(),
+      changeAmount: (map['change_amount'] as num?)?.toDouble(),
+      referenceNumber: map['reference_number'] as String?,
+      isSplitPayment: map['is_split_payment'] as bool? ?? false,
+      customerName: map['customer_name'] as String?,
+      notes: map['notes'] as String?,
+      paidAt:
+          map['paid_at'] != null
+              ? DateTime.parse(map['paid_at'] as String).toLocal()
+              : null,
+      createdAt: DateTime.parse(map['created_at'] as String).toLocal(),
+      items: items,
+    );
+  }
+}
+
+/// Order status derived from its lines' kitchen statuses.
+String deriveOrderStatus(Iterable<String> statuses) {
+  final s = statuses.toList();
+  if (s.isEmpty) return 'pending';
+  if (s.every((x) => x == 'served')) return 'completed';
+  final open = s.where((x) => x != 'served');
+  if (open.any((x) => x == 'pending')) return 'pending';
+  if (open.any((x) => x == 'preparing')) return 'preparing';
+  return 'ready';
+}
+String formatOrderNumber(int n) =>
+    n >= 1000000000 ? '$n' : n.toString().padLeft(3, '0');
+
+===== lib\core\utils\trusted_clock.dart =====
+
+// Server-anchored clock. Unsynced and without a floor it behaves like DateTime.now().
+class TrustedClock {
+  TrustedClock._();
+  static DateTime? _serverAtSync;
+  static final Stopwatch _sw = Stopwatch();
+  static DateTime? _floor;
+  static final Stopwatch _floorSw = Stopwatch();
+
+  static void reset() {
+    _serverAtSync = null;
+    _floor = null;
+    _sw.reset();
+    _floorSw.reset();
+  }
+
+  /// Call with the server's now() right after a successful fetch.
+  static void sync(DateTime serverNow) {
+    _serverAtSync = serverNow;
+    _sw
+      ..reset()
+      ..start();
+  }
+
+  /// Offline restart: the last server-confirmed time is a lower bound, so
+  /// rolling the device clock back before it cannot extend access.
+  static void setFloor(DateTime t) {
+    if (_serverAtSync != null) return;
+    _floor = t;
+    _floorSw
+      ..reset()
+      ..start();
+  }
+
+  static DateTime now() {
+    final base = _serverAtSync;
+    if (base != null) return base.add(_sw.elapsed);
+    final dev = DateTime.now();
+    final f = _floor;
+    if (f == null) return dev;
+    final floored = f.add(_floorSw.elapsed);
+    return dev.isBefore(floored) ? floored : dev;
+  }
+}

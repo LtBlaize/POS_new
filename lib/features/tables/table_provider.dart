@@ -103,14 +103,23 @@ class TableNotifier extends StateNotifier<TableState> {
       super(const TableState(tables: [], isLoading: true)) {
     if (businessId != null) _loadTables();
   }
-  Future<void> deleteTable(String uuid) async {
+  /// Soft-hides a table (is_active = false) so historical orders keep their
+  /// reference. Returns null on success, or a message to show the user.
+  Future<String?> deleteTable(String uuid) async {
     try {
-      await _client
+      final rows = await _client
           .from('restaurant_tables')
           .update({'is_active': false})
-          .eq('id', uuid);
-      await _loadTables();
-    } catch (_) {}
+          .eq('id', uuid)
+          .select('id');
+      if ((rows as List).isEmpty) {
+        return 'Could not hide the table. It was not found or you do not have permission.';
+      }
+    } catch (e) {
+      return 'Could not hide the table: $e';
+    }
+    await _loadTables();
+    return null;
   }
 
   List<TableEntry> _parseRows(List rows) =>
@@ -121,19 +130,16 @@ class TableNotifier extends StateNotifier<TableState> {
             (row['orders'] as List?)
                 ?.cast<Map<String, dynamic>>()
                 .where(
-                  (o) =>
-                      o['paid_at'] == null &&
-                      o['status'] != 'completed' &&
-                      o['status'] != 'cancelled',
+                  (o) => o['paid_at'] == null && o['status'] != 'cancelled',
                 )
                 .firstOrNull;
         return TableEntry(
           name: row['table_number'].toString(),
           uuid: row['id'] as String,
+          // Occupied = has a real open order. The is_occupied flag goes
+          // stale whenever the fire-and-forget update fails.
           status:
-              (row['is_occupied'] as bool? ?? false)
-                  ? TableStatus.occupied
-                  : TableStatus.available,
+              openOrder != null ? TableStatus.occupied : TableStatus.available,
           x: (meta['x'] as num?)?.toDouble() ?? 0,
           y: (meta['y'] as num?)?.toDouble() ?? 0,
           w: (meta['w'] as num?)?.toDouble() ?? 80,
@@ -148,15 +154,34 @@ class TableNotifier extends StateNotifier<TableState> {
     final key = 'tables:$_businessId';
     state = state.copyWith(isLoading: true);
     try {
-      final rows = await _client
+      final tableRows = await _client
           .from('restaurant_tables')
-          .select(
-            'id, table_number, is_occupied, metadata, orders!orders_table_id_fkey(id, status, paid_at)',
-          )
+          .select('id, table_number, is_occupied, metadata')
           .eq('business_id', _businessId)
           .eq('is_active', true)
           .order('table_number')
-          .timeout(const Duration(seconds: 6));
+          .timeout(const Duration(seconds: 8));
+      // Only open orders (uses your idx_orders_open_tickets index).
+      final openRows = await _client
+          .from('orders')
+          .select('id, status, paid_at, table_id')
+          .eq('business_id', _businessId)
+          .isFilter('paid_at', null)
+          .neq('status', 'cancelled')
+          .not('table_id', 'is', null)
+          .timeout(const Duration(seconds: 8));
+      final byTable = <String, List<Map<String, dynamic>>>{};
+      for (final o in openRows as List) {
+        final m = Map<String, dynamic>.from(o as Map);
+        byTable.putIfAbsent(m['table_id'] as String, () => []).add(m);
+      }
+      final rows = [
+        for (final t in tableRows as List)
+          {
+            ...Map<String, dynamic>.from(t as Map),
+            'orders': byTable[(t)['id']] ?? <Map<String, dynamic>>[],
+          },
+      ];
       await local.setKv(key, rows);
       state = state.copyWith(
         tables: _parseRows(rows as List),
@@ -182,10 +207,7 @@ class TableNotifier extends StateNotifier<TableState> {
       final open = <String, Order>{};
       for (final o in orders) {
         if (o.tableId == null || o.paidAt != null) continue;
-        if (o.status == OrderStatus.cancelled ||
-            o.status == OrderStatus.completed) {
-          continue;
-        }
+        if (o.status == OrderStatus.cancelled) continue;
         open.putIfAbsent(o.tableId!, () => o); // newest first
       }
       return [

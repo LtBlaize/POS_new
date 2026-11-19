@@ -1,0 +1,3411 @@
+﻿
+===== lib\core\services\kitchen_alert_service.dart =====
+
+// Audio playback + custom-sound import + the dedupe engine that decides
+// WHEN a kitchen alert should sound.
+import 'dart:async';
+import 'dart:collection';
+import 'dart:io';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/cart_item.dart';
+import '../models/order.dart';
+import 'kitchen_sound_settings.dart';
+
+class SoundImportResult {
+  final String? path;
+  final String? name;
+  final String? error;
+  final bool cancelled;
+  const SoundImportResult._(this.path, this.name, this.error, this.cancelled);
+  const SoundImportResult.ok(String path, String name)
+    : this._(path, name, null, false);
+  const SoundImportResult.fail(String error) : this._(null, null, error, false);
+  const SoundImportResult.cancelled() : this._(null, null, null, true);
+}
+
+// â”€â”€ Audio â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class KitchenAlertService {
+  AudioPlayer? _player; // created lazily so tests never touch the plugin
+  int _gen = 0;
+  bool _busy = false;
+
+  static const _maxBytes = 5 * 1024 * 1024;
+  static const _allowedExt = {'wav', 'mp3', 'ogg'};
+
+  Future<AudioPlayer> _ensurePlayer() async {
+    var player = _player;
+    if (player == null) {
+      player = AudioPlayer();
+      await player.setReleaseMode(ReleaseMode.stop);
+      _player = player;
+    }
+    return player;
+  }
+
+  Future<void> _resetPlayer() async {
+    final old = _player;
+    _player = null;
+    try {
+      await old?.dispose();
+    } catch (_) {}
+  }
+
+  Source _sourceFor(KitchenSoundSettings s) {
+    if (s.soundId == kCustomSoundId &&
+        s.customPath != null &&
+        File(s.customPath!).existsSync()) {
+      return DeviceFileSource(s.customPath!);
+    }
+    final id =
+        kBuiltInSounds.any((b) => b.id == s.soundId)
+            ? s.soundId
+            : kDefaultSoundId;
+    return AssetSource('sounds/$id.wav');
+  }
+
+  Future<void> _playOnce(Source src, double volume) async {
+    final player = await _ensurePlayer();
+    final Future<void> done = player.onPlayerComplete.first
+        .then<void>((_) {})
+        .catchError((_) {});
+    await player.setVolume(volume);
+    await player.play(src);
+    await done.timeout(const Duration(seconds: 20), onTimeout: () {});
+  }
+
+  /// Plays the alert (honouring volume + repeat). Never throws.
+  /// Returns a warning/error message for the UI, or null on success.
+  /// A real alert is skipped while another is playing (no overlap);
+  /// a preview pre-empts whatever is playing.
+  Future<String?> play(KitchenSoundSettings s, {bool preview = false}) async {
+    if (_busy && !preview) {
+      debugPrint('[KitchenAlert] skipped: alert already playing');
+      return null;
+    }
+    final gen = ++_gen;
+    _busy = true;
+    String? warning;
+    try {
+      try {
+        await _player?.stop();
+      } catch (_) {}
+
+      var source = _sourceFor(s);
+      if (s.soundId == kCustomSoundId && source is! DeviceFileSource) {
+        warning = 'Custom sound file is missing. Using the default sound.';
+      }
+      for (var i = 0; i < s.repeat; i++) {
+        if (gen != _gen) return warning;
+        try {
+          await _playOnce(source, s.volume);
+        } catch (e) {
+          debugPrint('[KitchenAlert] playback failed: $e');
+          if (source is DeviceFileSource) {
+            warning =
+                'Custom sound could not be played. Using the default sound.';
+            source = AssetSource('sounds/$kDefaultSoundId.wav');
+            try {
+              await _playOnce(source, s.volume);
+            } catch (e2) {
+              await _resetPlayer();
+              return 'Audio playback failed: $e2';
+            }
+          } else {
+            await _resetPlayer(); // recreate the player (e.g. after long idle)
+            return 'Audio playback failed: $e';
+          }
+        }
+        if (i < s.repeat - 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+        }
+      }
+    } catch (e) {
+      debugPrint('[KitchenAlert] unexpected audio error: $e');
+      return 'Audio playback failed: $e';
+    } finally {
+      if (gen == _gen) _busy = false;
+    }
+    return warning;
+  }
+
+  // â”€â”€ Custom sound import â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  /// Checks the file's magic bytes against its extension. Returns an error or null.
+  @visibleForTesting
+  static String? validateHeader(List<int> b, String ext) {
+    if (b.length < 4) return 'File is empty or too small to be audio.';
+    bool at(int o, String t) {
+      if (b.length < o + t.length) return false;
+      for (var i = 0; i < t.length; i++) {
+        if (b[o + i] != t.codeUnitAt(i)) return false;
+      }
+      return true;
+    }
+
+    switch (ext) {
+      case 'wav':
+        return (at(0, 'RIFF') && at(8, 'WAVE'))
+            ? null
+            : 'Not a valid WAV file.';
+      case 'mp3':
+        return (at(0, 'ID3') || (b[0] == 0xFF && (b[1] & 0xE0) == 0xE0))
+            ? null
+            : 'Not a valid MP3 file.';
+      case 'ogg':
+        return at(0, 'OggS') ? null : 'Not a valid OGG file.';
+    }
+    return 'Unsupported format .$ext. Use WAV, MP3 or OGG.';
+  }
+
+  Future<String?> _probe(String path) async {
+    final probe = AudioPlayer();
+    try {
+      await probe
+          .setSource(DeviceFileSource(path))
+          .timeout(const Duration(seconds: 5));
+      final d = await probe.getDuration();
+      if (d != null && d > const Duration(seconds: 30)) {
+        return 'Sound is longer than 30 seconds. Choose a shorter clip.';
+      }
+      return null;
+    } catch (_) {
+      return 'This file could not be decoded on this device (unsupported codec?).';
+    } finally {
+      try {
+        await probe.dispose();
+      } catch (_) {}
+    }
+  }
+
+  /// Picks a file, validates it, copies it into the app-managed folder.
+  /// The file is only ever handed to the audio decoder, never executed.
+  Future<SoundImportResult> importCustom() async {
+    FilePickerResult? res;
+    try {
+      res = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['wav', 'mp3', 'ogg'],
+      );
+    } catch (e) {
+      return SoundImportResult.fail('Could not open the file picker: $e');
+    }
+    final path = res?.files.single.path;
+    if (path == null) return const SoundImportResult.cancelled();
+
+    final ext = p.extension(path).replaceFirst('.', '').toLowerCase();
+    if (!_allowedExt.contains(ext)) {
+      return SoundImportResult.fail(
+        'Unsupported format .$ext. Use WAV, MP3 or OGG.',
+      );
+    }
+    try {
+      final src = File(path);
+      final len = await src.length();
+      if (len == 0 || len > _maxBytes) {
+        return const SoundImportResult.fail(
+          'Audio file must be between 1 byte and 5 MB.',
+        );
+      }
+      final head = await src.openRead(0, 12).expand((c) => c).toList();
+      final bad = validateHeader(head, ext);
+      if (bad != null) return SoundImportResult.fail(bad);
+
+      final dir = Directory(
+        p.join((await getApplicationSupportDirectory()).path, 'kitchen_sounds'),
+      );
+      await dir.create(recursive: true);
+      final dest = p.join(
+        dir.path,
+        'custom_${DateTime.now().millisecondsSinceEpoch}.$ext',
+      );
+      await src.copy(dest);
+
+      final loadErr = await _probe(dest);
+      if (loadErr != null) {
+        try {
+          await File(dest).delete();
+        } catch (_) {}
+        return SoundImportResult.fail(loadErr);
+      }
+      await for (final f in dir.list()) {
+        if (f is File && f.path != dest) {
+          try {
+            await f.delete();
+          } catch (_) {}
+        }
+      }
+      return SoundImportResult.ok(dest, p.basename(path));
+    } catch (e) {
+      return SoundImportResult.fail('Could not import this file: $e');
+    }
+  }
+
+  void dispose() {
+    _gen++;
+    _player?.dispose();
+    _player = null;
+  }
+}
+
+final kitchenAlertServiceProvider = Provider<KitchenAlertService>((ref) {
+  final s = KitchenAlertService();
+  ref.onDispose(s.dispose);
+  return s;
+});
+
+// â”€â”€ Dedupe engine â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class KitchenAlertEngine {
+  KitchenAlertEngine(this._ref);
+  final Ref _ref;
+
+  final LinkedHashSet<String> _seen = LinkedHashSet<String>();
+  Future<void>? _seenLoading;
+  DateTime? _baselineUntil;
+
+  /// For the first [baselineWindow] after the kitchen screen mounts, orders
+  /// older than [_recentOrder] are marked seen silently (restart protection).
+  @visibleForTesting
+  Duration baselineWindow = const Duration(seconds: 15);
+  static const _recentOrder = Duration(minutes: 5);
+  static const _maxSeen = 500;
+
+  void resetSession() => _baselineUntil = DateTime.now().add(baselineWindow);
+
+  static bool hasKitchenItems(Iterable<CartItem> items) => items.any(
+    (i) =>
+        i.isPromo
+            ? (i.promoComponents?.any((c) => c.sendToKitchen) ?? false)
+            : i.product.sendToKitchen,
+  );
+
+  Future<void> _ensureSeen() =>
+      _seenLoading ??= () async {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          _seen.addAll(
+            prefs.getStringList(KitchenSoundPrefsKeys.seenKeys) ?? const [],
+          );
+        } catch (e) {
+          debugPrint('[KitchenAlert] seen-keys load failed: $e');
+        }
+      }();
+
+  Future<void> _persistSeen() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(KitchenSoundPrefsKeys.seenKeys, _seen.toList());
+    } catch (e) {
+      debugPrint('[KitchenAlert] seen-keys save failed: $e');
+    }
+  }
+
+  void _remember(String key) {
+    _seen.add(key);
+    while (_seen.length > _maxSeen) {
+      _seen.remove(_seen.first);
+    }
+  }
+
+  /// Call with every order snapshot the kitchen device receives.
+  /// [autoEnabled]: default ON/OFF when the user hasn't chosen.
+  /// [allowed]: hard gate (false = never alert from this call site).
+  /// Never throws; never blocks the caller's UI update.
+  Future<void> handleSnapshot(
+    List<Order> orders, {
+    required String source,
+    required bool autoEnabled,
+    bool allowed = true,
+  }) async {
+    try {
+      await _ensureSeen();
+      await _ref.read(kitchenSoundSettingsProvider.notifier).ensureLoaded();
+      final settings = _ref.read(kitchenSoundSettingsProvider);
+
+      final now = DateTime.now();
+      _baselineUntil ??= now.add(baselineWindow);
+      final inBaseline = now.isBefore(_baselineUntil!);
+
+      var fresh = 0;
+      var dupes = 0;
+      var changed = false;
+
+      for (final o in orders) {
+        final rounds = <int, List<CartItem>>{};
+        for (final i in o.items) {
+          rounds.putIfAbsent(i.round, () => []).add(i);
+        }
+        for (final e in rounds.entries) {
+          final key = '${o.id}:r${e.key}';
+          if (_seen.contains(key)) {
+            dupes++;
+            continue;
+          }
+          _remember(key);
+          changed = true;
+
+          final pending = e.value.any((i) => i.kitchenStatus == 'pending');
+          if (!pending || !hasKitchenItems(e.value)) {
+            debugPrint(
+              '[KitchenAlert] [$source] no alert for $key (not pending / no kitchen items)',
+            );
+            continue;
+          }
+          if (inBaseline && now.difference(o.createdAt) > _recentOrder) {
+            debugPrint(
+              '[KitchenAlert] [$source] startup baseline, no alert for old $key',
+            );
+            continue;
+          }
+          fresh++;
+        }
+      }
+      if (changed) unawaited(_persistSeen());
+
+      if (fresh == 0) {
+        if (dupes > 0) {
+          debugPrint(
+            '[KitchenAlert] [$source] duplicate snapshot ignored ($dupes known rounds)',
+          );
+        }
+        return;
+      }
+      final enabled = allowed && (settings.enabledOverride ?? autoEnabled);
+      if (!enabled) {
+        debugPrint(
+          '[KitchenAlert] [$source] $fresh new round(s), alerts disabled -> skipped',
+        );
+        return;
+      }
+      debugPrint(
+        '[KitchenAlert] [$source] $fresh new kitchen round(s) -> playing alert',
+      );
+      final warn = await _ref.read(kitchenAlertServiceProvider).play(settings);
+      if (warn != null) debugPrint('[KitchenAlert] $warn');
+    } catch (e) {
+      debugPrint('[KitchenAlert] engine error (ignored, order unaffected): $e');
+    }
+  }
+}
+
+final kitchenAlertEngineProvider = Provider<KitchenAlertEngine>(
+  (ref) => KitchenAlertEngine(ref),
+);
+
+===== lib\core\services\kitchen_sound_settings.dart =====
+
+// Per-device kitchen alert preferences (SharedPreferences, like PrinterPrefsKeys).
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class KitchenSoundPrefsKeys {
+  static const enabled = 'kitchen_sound_enabled'; // key absent = "auto"
+  static const soundId = 'kitchen_sound_id';
+  static const volume = 'kitchen_sound_volume';
+  static const repeat = 'kitchen_sound_repeat';
+  static const customPath = 'kitchen_sound_custom_path';
+  static const customName = 'kitchen_sound_custom_name';
+  static const seenKeys = 'kitchen_alert_seen_keys';
+}
+
+class BuiltInSound {
+  final String id;
+  final String label;
+  const BuiltInSound(this.id, this.label);
+  String get assetPath =>
+      'sounds/$id.wav'; // AssetSource adds the "assets/" prefix
+}
+
+const kBuiltInSounds = <BuiltInSound>[
+  BuiltInSound('kitchen_bell', 'Kitchen Bell'),
+  BuiltInSound('loud_alarm', 'Loud Alarm'),
+  BuiltInSound('service_bell', 'Restaurant Service Bell'),
+  BuiltInSound('digital_beep', 'Digital Beep'),
+  BuiltInSound('urgent_alert', 'Urgent Alert'),
+  BuiltInSound('classic', 'Classic Notification'),
+];
+const kCustomSoundId = 'custom';
+const kDefaultSoundId = 'kitchen_bell';
+
+class KitchenSoundSettings {
+  /// null = auto (ON for a dedicated kitchen device, OFF on a single device).
+  final bool? enabledOverride;
+  final String soundId;
+  final double volume; // 0..1
+  final int repeat; // 1..3
+  final String? customPath;
+  final String? customName;
+
+  const KitchenSoundSettings({
+    this.enabledOverride,
+    this.soundId = kDefaultSoundId,
+    this.volume = 1.0,
+    this.repeat = 1,
+    this.customPath,
+    this.customName,
+  });
+
+  KitchenSoundSettings copyWith({
+    bool? enabledOverride,
+    String? soundId,
+    double? volume,
+    int? repeat,
+    String? customPath,
+    String? customName,
+  }) => KitchenSoundSettings(
+    enabledOverride: enabledOverride ?? this.enabledOverride,
+    soundId: soundId ?? this.soundId,
+    volume: volume ?? this.volume,
+    repeat: repeat ?? this.repeat,
+    customPath: customPath ?? this.customPath,
+    customName: customName ?? this.customName,
+  );
+}
+
+final kitchenSoundSettingsProvider =
+    NotifierProvider<KitchenSoundSettingsNotifier, KitchenSoundSettings>(
+      KitchenSoundSettingsNotifier.new,
+    );
+
+class KitchenSoundSettingsNotifier extends Notifier<KitchenSoundSettings> {
+  Future<void>? _loading;
+  bool _loaded = false;
+
+  @override
+  KitchenSoundSettings build() {
+    ensureLoaded();
+    return const KitchenSoundSettings();
+  }
+
+  Future<void> ensureLoaded() => _loading ??= _load();
+
+  Future<void> _load() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      var customPath = p.getString(KitchenSoundPrefsKeys.customPath);
+      if (customPath != null && !File(customPath).existsSync()) {
+        debugPrint('[KitchenAlert] stored custom sound missing, ignoring');
+        customPath = null;
+      }
+      var soundId =
+          p.getString(KitchenSoundPrefsKeys.soundId) ?? kDefaultSoundId;
+      final valid =
+          kBuiltInSounds.any((b) => b.id == soundId) ||
+          (soundId == kCustomSoundId && customPath != null);
+      if (!valid) soundId = kDefaultSoundId;
+      state = KitchenSoundSettings(
+        enabledOverride: p.getBool(KitchenSoundPrefsKeys.enabled),
+        soundId: soundId,
+        volume:
+            (p.getDouble(KitchenSoundPrefsKeys.volume) ?? 1.0)
+                .clamp(0.0, 1.0)
+                .toDouble(),
+        repeat:
+            (p.getInt(KitchenSoundPrefsKeys.repeat) ?? 1).clamp(1, 3).toInt(),
+        customPath: customPath,
+        customName: p.getString(KitchenSoundPrefsKeys.customName),
+      );
+    } catch (e) {
+      debugPrint('[KitchenAlert] settings load failed, using defaults: $e');
+    } finally {
+      _loaded = true;
+    }
+  }
+
+  Future<void> _update(
+    KitchenSoundSettings next,
+    Future<void> Function(SharedPreferences p) write,
+  ) async {
+    if (!_loaded) await ensureLoaded();
+    state = next; // applied immediately, no restart needed
+    try {
+      await write(await SharedPreferences.getInstance());
+    } catch (e) {
+      debugPrint('[KitchenAlert] settings save failed: $e');
+    }
+  }
+
+  Future<void> setEnabled(bool v) async {
+    if (!_loaded) await ensureLoaded();
+    await _update(
+      state.copyWith(enabledOverride: v),
+      (p) => p.setBool(KitchenSoundPrefsKeys.enabled, v),
+    );
+  }
+
+  Future<void> setSound(String id) async {
+    if (!_loaded) await ensureLoaded();
+    await _update(
+      state.copyWith(soundId: id),
+      (p) => p.setString(KitchenSoundPrefsKeys.soundId, id),
+    );
+  }
+
+  Future<void> setVolume(double v) async {
+    if (!_loaded) await ensureLoaded();
+    final c = v.clamp(0.0, 1.0).toDouble();
+    await _update(
+      state.copyWith(volume: c),
+      (p) => p.setDouble(KitchenSoundPrefsKeys.volume, c),
+    );
+  }
+
+  Future<void> setRepeat(int n) async {
+    if (!_loaded) await ensureLoaded();
+    final c = n.clamp(1, 3).toInt();
+    await _update(
+      state.copyWith(repeat: c),
+      (p) => p.setInt(KitchenSoundPrefsKeys.repeat, c),
+    );
+  }
+
+  Future<void> setCustom(String path, String name) async {
+    if (!_loaded) await ensureLoaded();
+    await _update(
+      state.copyWith(
+        soundId: kCustomSoundId,
+        customPath: path,
+        customName: name,
+      ),
+      (p) async {
+        await p.setString(KitchenSoundPrefsKeys.customPath, path);
+        await p.setString(KitchenSoundPrefsKeys.customName, name);
+        await p.setString(KitchenSoundPrefsKeys.soundId, kCustomSoundId);
+      },
+    );
+  }
+
+  /// Resets sound preferences only. Orders and the "seen alerts" list are untouched.
+  Future<void> restoreDefaults() async {
+    if (!_loaded) await ensureLoaded();
+    final old = state.customPath;
+    state = const KitchenSoundSettings();
+    try {
+      final p = await SharedPreferences.getInstance();
+      for (final k in [
+        KitchenSoundPrefsKeys.enabled,
+        KitchenSoundPrefsKeys.soundId,
+        KitchenSoundPrefsKeys.volume,
+        KitchenSoundPrefsKeys.repeat,
+        KitchenSoundPrefsKeys.customPath,
+        KitchenSoundPrefsKeys.customName,
+      ]) {
+        await p.remove(k);
+      }
+      if (old != null) {
+        final f = File(old);
+        if (await f.exists()) await f.delete();
+      }
+    } catch (e) {
+      debugPrint('[KitchenAlert] restore defaults error: $e');
+    }
+  }
+}
+
+===== lib\core\providers\lan_orders_notifier.dart =====
+
+// lib/core/providers/lan_orders_notifier.dart
+//
+// Riverpod notifier that owns the kitchen-side order list.
+// Receives pushes from LanClientService and exposes them to KitchenScreen.
+// KitchenScreen watches this instead of ordersStreamProvider (Supabase).
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/services/lan_client_service.dart';
+import '../../core/services/lan_status_queue.dart';
+import '../../core/services/local_db_service.dart';
+import '../../core/services/kitchen_alert_service.dart';
+import '../../config/business_config.dart';
+import '../../core/models/order.dart';
+import '../../core/models/cart_item.dart'; // adjust path as needed
+import '../../core/models/product.dart'; // adjust path as needed
+import '../../core/models/promo.dart';
+
+// â”€â”€ State â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+enum LanConnectionState { disconnected, connecting, connected, polling }
+
+class KitchenState {
+  final List<Order> orders;
+  final LanConnectionState connection;
+  final String? error;
+
+  const KitchenState({
+    this.orders = const [],
+    this.connection = LanConnectionState.disconnected,
+    this.error,
+  });
+
+  KitchenState copyWith({
+    List<Order>? orders,
+    LanConnectionState? connection,
+    String? error,
+  }) => KitchenState(
+    orders: orders ?? this.orders,
+    connection: connection ?? this.connection,
+    error: error,
+  );
+}
+
+// â”€â”€ Notifier â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+final kitchenStateProvider = NotifierProvider<KitchenNotifier, KitchenState>(
+  KitchenNotifier.new,
+);
+
+class KitchenNotifier extends Notifier<KitchenState> {
+  String? _businessId;
+
+  @override
+  KitchenState build() => const KitchenState();
+
+  /// Call once when KitchenScreen mounts, passing in the businessId.
+  Future<void> connect(String businessId) async {
+    _businessId = businessId;
+    state = state.copyWith(connection: LanConnectionState.connecting);
+
+    // Hydrate from local cache immediately so a kitchen tablet reboot
+    // mid-outage shows in-progress orders instead of an empty screen
+    // while LAN/WS is still reconnecting.
+    try {
+      final cached = await ref
+          .read(localDbServiceProvider)
+          .getOrders(businessId);
+      final active =
+          cached
+              .where(
+                (o) =>
+                    o.status == OrderStatus.pending ||
+                    o.status == OrderStatus.preparing ||
+                    o.status == OrderStatus.ready,
+              )
+              .toList();
+      if (active.isNotEmpty) {
+        state = state.copyWith(orders: active);
+      }
+    } catch (e) {
+      debugPrint('[Kitchen] Local cache hydrate failed: $e');
+    }
+
+    ref
+        .read(lanClientServiceProvider)
+        .connect(
+          businessId: businessId,
+          onOrders: _handleOrders,
+          onEvent: _handleEvent,
+        );
+  }
+
+  void _handleOrders(List<Map<String, dynamic>> raw) {
+    final businessId = _businessId ?? '';
+    final orders = raw.map((m) => _parseOrder(m, businessId)).toList();
+    state = state.copyWith(
+      orders: orders,
+      connection: LanConnectionState.connected,
+      error: null,
+    );
+
+    // Kitchen alert: a snapshot pushed by the POS over LAN counts as "received".
+    // Fire-and-forget; deduped by order:round keys; never throws.
+    ref
+        .read(kitchenAlertEngineProvider)
+        .handleSnapshot(
+          orders,
+          source: 'lan',
+          autoEnabled: true, // LAN mode only runs on a dedicated kitchen device
+          // Silent unless the business is set to dedicated-device mode.
+          allowed:
+              (ref.read(businessConfigProvider)?.kitchenMode ??
+                  'dedicated_device') !=
+              'single_device',
+        );
+
+    // Mirror the server's active-order snapshot locally so it survives
+    // a reboot. Fire-and-forget â€” UI state above is already updated.
+    if (businessId.isNotEmpty) {
+      final local = ref.read(localDbServiceProvider);
+      local.upsertOrders(orders);
+      local.pruneKitchenOrders(businessId, orders.map((o) => o.id).toList());
+    }
+  }
+
+  void _handleEvent(Map<String, dynamic> event) {
+    // Events are informational; the actual order list is refreshed via _handleOrders.
+    // Could use this for sound/vibration alerts on 'order_placed'.
+  }
+
+  /// Called by the kitchen card to advance one round of an order.
+  Future<void> advanceRound(String orderId, int round, String next) async {
+    final updated =
+        state.orders.map((o) {
+          if (o.id != orderId) return o;
+          final items = [
+            for (final i in o.items)
+              (i.round == round && i.kitchenStatus != 'served')
+                  ? i.withKitchenStatus(next)
+                  : i,
+          ];
+          return o.copyWith(
+            items: items,
+            status: OrderStatusX.fromString(
+              deriveOrderStatus(items.map((i) => i.kitchenStatus)),
+            ),
+          );
+        }).toList();
+    state = state.copyWith(orders: updated);
+
+    final ok = await ref
+        .read(lanClientServiceProvider)
+        .patchStatus(orderId, next, round: round);
+    if (!ok) {
+      ref.read(lanStatusQueueProvider).enqueue(orderId, next, round: round);
+    }
+  }
+
+  // â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Order _parseOrder(Map<String, dynamic> m, String businessId) {
+    final items =
+        (m['items'] as List).map((i) {
+          final map = i as Map<String, dynamic>;
+          final name = map['product_name'] as String;
+          final promoId = map['promo_id'] as String?;
+          final comps =
+              (map['components'] as List?)?.cast<Map<String, dynamic>>();
+          final unitPrice = (map['unit_price'] as num?)?.toDouble() ?? 0.0;
+          return CartItem(
+            product:
+                comps != null
+                    ? Product.promo(
+                      id: 'promo_$promoId',
+                      name: name,
+                      price: unitPrice,
+                    )
+                    : Product(
+                      id: '',
+                      businessId: '',
+                      name: name,
+                      sendToKitchen: map['send_to_kitchen'] as bool? ?? true,
+                      price: unitPrice,
+                    ),
+            quantity: map['quantity'] as int,
+            round: (map['round'] as int?) ?? 1,
+            kitchenStatus: (map['kitchen_status'] as String?) ?? 'pending',
+            notes: map['notes'] as String?,
+            promoId: promoId,
+            promoComponents:
+                comps == null
+                    ? null
+                    : [
+                      for (final c in comps)
+                        PromoComponent(
+                          promoId: promoId ?? '',
+                          productId: c['product_id'] as String,
+                          variantId: c['variant_id'] as String?,
+                          productName: c['product_name'] as String,
+                          variantName: c['variant_name'] as String?,
+                          quantity: c['quantity'] as int,
+                          trackInventory:
+                              c['track_inventory'] as bool? ?? false,
+                          sendToKitchen: c['send_to_kitchen'] as bool? ?? true,
+                        ),
+                    ],
+          );
+        }).toList();
+
+    return Order(
+      id: m['id'] as String,
+      businessId: businessId,
+      orderNumber: m['order_number'] as int,
+      tableId: m['table_id'] as String?,
+      orderType: OrderTypeX.fromString(m['order_type'] as String? ?? 'walk_in'),
+      customerName: m['customer_name'] as String?,
+      status: OrderStatusX.fromString(m['status'] as String),
+      createdAt: DateTime.parse(m['created_at'] as String),
+      subtotal: (m['subtotal'] as num?)?.toDouble() ?? 0.0,
+      totalAmount: (m['total_amount'] as num?)?.toDouble() ?? 0.0,
+      items: items,
+    );
+  }
+}
+
+===== lib\core\services\lan_client_service.dart =====
+
+// lib/core/services/lan_client_service.dart
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+enum LanPingResult { ok, unauthorized, unreachable }
+
+enum PairingIssue { none, unreachable, authFailed }
+
+/// Set to authFailed the moment a request comes back 403 (wrong/stale key).
+/// Unlike plain unreachability, a wrong key won't fix itself on retry, so
+/// this is surfaced immediately rather than waiting for a failure count.
+final pairingIssueProvider = StateProvider<PairingIssue>(
+  (ref) => PairingIssue.none,
+);
+
+/// True once this device has successfully fetched orders at least once â€”
+/// i.e. actually reached the POS *and* had its key accepted. Gates the
+/// re-pair prompt so it never fires during first-time setup, when
+/// unreachable/unauthenticated is the expected, normal state.
+final hasEverPairedProvider = StateProvider<bool>((ref) => false);
+
+final cashierIpProvider = StateProvider<String?>((ref) => null);
+
+/// True when the POS closed this device's connection with code 4001
+/// (plan terminal limit reached). The client stops reconnecting and polling
+/// until retry() is called, e.g. after the business upgrades.
+final terminalLimitReachedProvider = StateProvider<bool>((ref) => false);
+
+final lanClientServiceProvider = Provider<LanClientService>((ref) {
+  final s = LanClientService(ref);
+  ref.onDispose(s.dispose);
+  return s;
+});
+
+typedef OrdersCallback = void Function(List<Map<String, dynamic>> orders);
+typedef WsEventCallback = void Function(Map<String, dynamic> event);
+
+class LanClientService {
+  final Ref _ref;
+  WebSocketChannel? _ws;
+  Timer? _reconnectTimer;
+  Timer? _pollTimer;
+  bool _disposed = false;
+  bool _limitBlocked = false;
+  Timer? _limitRetryTimer;
+
+  // Callbacks registered by LanOrdersNotifier
+  OrdersCallback? _onOrders;
+  WsEventCallback? _onEvent;
+
+  LanClientService(this._ref);
+
+  String? get _baseUrl {
+    final ip = _ref.read(cashierIpProvider);
+    return ip == null ? null : 'http://$ip:8080';
+  }
+
+  String? get _wsUrl {
+    final ip = _ref.read(cashierIpProvider);
+    if (ip == null) return null;
+    // Key travels as a query param, not a header â€” WebSocketChannel.connect()
+    // takes a bare URI and can't attach custom headers the way the plain
+    // HTTP calls in this file do. Matches the server-side check added to
+    // lan_server_service.dart's _handleWs.
+    final key = Uri.encodeQueryComponent(_posKey ?? '');
+    return 'ws://$ip:8080/ws?key=$key';
+  }
+
+  static String? _posKey;
+
+  /// Set at pairing time. Must match the key set on the server.
+  static void setPosKey(String key) => _posKey = key;
+
+  /// True once a key has actually been set â€” used to gate the re-pair
+  /// prompt (no point offering to "re-pair" if pairing was never attempted).
+  static bool get hasPosKey => _posKey != null && _posKey!.isNotEmpty;
+
+  // â”€â”€ Public API â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  void connect({
+    required String businessId,
+    required OrdersCallback onOrders,
+    required WsEventCallback onEvent,
+  }) {
+    _onOrders = onOrders;
+    _onEvent = onEvent;
+    _connectWs(businessId);
+    // Also do an immediate HTTP fetch to hydrate state before WS is ready
+    _fetchOrders(businessId);
+  }
+
+  void dispose() {
+    _disposed = true;
+    _limitRetryTimer?.cancel();
+    _ws?.sink.close();
+    _reconnectTimer?.cancel();
+    _pollTimer?.cancel();
+  }
+
+  /// Send a status update to the POS server. Returns true on success.
+  /// Callers should enqueue to LanStatusQueue if this returns false.
+  Future<bool> patchStatus(String orderId, String status, {int? round}) async {
+    final base = _baseUrl;
+    if (base == null || _limitBlocked) return false;
+    try {
+      final res = await http
+          .patch(
+            Uri.parse(
+              round == null
+                  ? '$base/orders/$orderId/status'
+                  : '$base/orders/$orderId/rounds/$round/status',
+            ),
+            headers: {
+              'content-type': 'application/json',
+              'x-pos-key': _posKey ?? '',
+            },
+            body: jsonEncode({'status': status}),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode == 403) {
+        _ref.read(pairingIssueProvider.notifier).state =
+            PairingIssue.authFailed;
+      } else if (res.statusCode == 200 &&
+          _ref.read(pairingIssueProvider) == PairingIssue.authFailed) {
+        _ref.read(pairingIssueProvider.notifier).state = PairingIssue.none;
+      }
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Verifies both that the POS is reachable on LAN *and* that the stored
+  /// pairing key is accepted â€” a plain reachability check isn't enough to
+  /// call a device "paired," since /orders/pending and the status PATCH
+  /// both reject a wrong/missing key independently of network reachability.
+  Future<LanPingResult> ping() async {
+    final base = _baseUrl;
+    if (base == null) return LanPingResult.unreachable;
+    try {
+      final res = await http
+          .get(Uri.parse('$base/ping'), headers: {'x-pos-key': _posKey ?? ''})
+          .timeout(const Duration(seconds: 2));
+      if (res.statusCode == 200) return LanPingResult.ok;
+      if (res.statusCode == 403) return LanPingResult.unauthorized;
+      return LanPingResult.unreachable;
+    } catch (_) {
+      return LanPingResult.unreachable;
+    }
+  }
+
+  // â”€â”€ WebSocket â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  void _connectWs(String businessId) {
+    if (_disposed || _limitBlocked || _wsUrl == null) return;
+    _ws?.sink.close();
+
+    try {
+      _ws = WebSocketChannel.connect(Uri.parse(_wsUrl!));
+      _ws!.stream.listen(
+        (raw) => _handleWsMessage(raw as String, businessId),
+        onDone: () => _onWsClosed(businessId),
+        onError: (_) => _scheduleReconnect(businessId),
+        cancelOnError: true,
+      );
+      // WS connected â€” cancel any poll fallback
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      debugPrint('[LAN] WebSocket connected to $_wsUrl');
+    } catch (_) {
+      _scheduleReconnect(businessId);
+    }
+  }
+
+  void _onWsClosed(String businessId) {
+    if (_ws?.closeCode == 4001) {
+      // The POS refused this device: plan terminal limit. Reconnecting or
+      // polling would just be rejected again (or quietly bypass the cap).
+      debugPrint('[LAN] Terminal limit reached - stopping reconnects');
+      _limitBlocked = true;
+      _reconnectTimer?.cancel();
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      _ref.read(terminalLimitReachedProvider.notifier).state = true;
+      // Keep trying quietly: an upgrade, or another device disconnecting,
+      // frees a slot. Only one timer ever runs (??=).
+      _limitRetryTimer ??= Timer.periodic(
+        const Duration(seconds: 30),
+        (_) => _tryUnblock(businessId),
+      );
+      return;
+    }
+    _scheduleReconnect(businessId);
+  }
+
+  /// Manual Retry button. The 30 s auto-retry uses the same path.
+  void retryAfterLimit(String businessId) => _tryUnblock(businessId);
+
+  void _tryUnblock(String businessId) {
+    if (_disposed || !_limitBlocked) return;
+    _limitBlocked = false;
+    _connectWs(businessId);
+    // If the POS still refuses us, _onWsClosed sets _limitBlocked again
+    // within a moment. If nothing re-blocked us after the grace period, the
+    // connection was accepted. The UI flag stays set until then, so the
+    // screen never flashes the Supabase fallback view.
+    Timer(const Duration(seconds: 3), () {
+      if (_disposed || _limitBlocked) return;
+      _limitRetryTimer?.cancel();
+      _limitRetryTimer = null;
+      _ref.read(terminalLimitReachedProvider.notifier).state = false;
+      _fetchOrders(businessId);
+    });
+  }
+
+  void _handleWsMessage(String raw, String businessId) {
+    try {
+      final msg = jsonDecode(raw) as Map<String, dynamic>;
+      _onEvent?.call(msg);
+
+      // On any order change, re-fetch the full list so UI is in sync
+      if (msg['type'] == 'order_placed' ||
+          msg['type'] == 'order_status_changed') {
+        _fetchOrders(businessId);
+      }
+      // Parked order events are handled by ParkedOrderNotifier via onEvent
+    } catch (e) {
+      debugPrint('[LAN] WS parse error: $e');
+    }
+  }
+
+  void _scheduleReconnect(String businessId) {
+    if (_disposed) return;
+    if (_limitBlocked) return;
+    debugPrint('[LAN] WS disconnected â€” falling back to polling');
+    // Start poll fallback so kitchen isn't blind while WS is down
+    _startPolling(businessId);
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(const Duration(seconds: 5), () {
+      _connectWs(businessId);
+    });
+  }
+
+  // â”€â”€ Poll fallback â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  void _startPolling(String businessId) {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _fetchOrders(businessId);
+    });
+    _fetchOrders(businessId); // immediate
+  }
+
+  Future<void> _fetchOrders(String businessId) async {
+    final base = _baseUrl;
+    if (base == null) return;
+    try {
+      final res = await http
+          .get(
+            Uri.parse('$base/orders/pending?business_id=$businessId'),
+            headers: {'x-pos-key': _posKey ?? ''},
+          )
+          .timeout(const Duration(seconds: 3));
+      if (res.statusCode == 200) {
+        final list =
+            (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+        _onOrders?.call(list);
+
+        // A 200 here proves both reachability and a correct key â€” clear any
+        // auth-failure flag and record that pairing has genuinely succeeded
+        // at least once (whether this is the very first connect or a
+        // reconnect after an outage doesn't matter â€” either way it's proof
+        // this device isn't in first-time setup anymore).
+        if (_ref.read(pairingIssueProvider) != PairingIssue.none) {
+          _ref.read(pairingIssueProvider.notifier).state = PairingIssue.none;
+        }
+        if (!_ref.read(hasEverPairedProvider)) {
+          _ref.read(hasEverPairedProvider.notifier).state = true;
+        }
+      } else if (res.statusCode == 403) {
+        // Wrong/stale key â€” reachability isn't the problem, so flag this
+        // immediately rather than waiting on the sustained-failure timer
+        // connectivity_service uses for plain unreachability.
+        _ref.read(pairingIssueProvider.notifier).state =
+            PairingIssue.authFailed;
+      }
+    } catch (_) {
+      // POS unreachable on LAN â€” connectivity_service's needsRepairProvider
+      // already tracks this via its own TCP probe on a separate timer.
+    }
+  }
+}
+
+===== lib\core\services\lan_server_service.dart =====
+
+// lib/core/services/lan_server_service.dart
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:uuid/uuid.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as shelf_io;
+import 'package:shelf_router/shelf_router.dart';
+import 'package:shelf_web_socket/shelf_web_socket.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import '../models/order.dart';
+import 'event_bus.dart';
+import 'local_db_service.dart';
+import 'connectivity_service.dart';
+import 'sync_queue_service.dart';
+
+final lanServerServiceProvider = Provider<LanServerService>((ref) {
+  final s = LanServerService(ref); // pass ref instead of just localDb
+  ref.onDispose(s.stop);
+  return s;
+});
+
+class LanServerService {
+  final Ref _ref; // â† was just LocalDbService
+  LocalDbService get _local => _ref.read(localDbServiceProvider);
+  static const int port = 8080;
+
+  HttpServer? _server;
+  final Set<WebSocketChannel> _clients = {};
+  // Injected from outside (see featureManagerProvider in auth_provider.dart)
+  // so this core service never imports a feature-layer provider directly.
+  // null = unlimited / not yet known.
+  int? _maxTerminals;
+  int? get maxTerminals => _maxTerminals;
+
+  /// Lowering the cap (e.g. Growth -> Starter) used to leave already-connected
+  /// devices attached. Now the newest connections beyond the cap are closed
+  /// with the same 4001 code the connect-time check uses. The main POS is
+  /// terminal #1, so LAN clients are allowed up to cap - 1.
+  set maxTerminals(int? cap) {
+    _maxTerminals = cap;
+    if (cap == null) return;
+    final allowed = cap < 1 ? 0 : cap - 1;
+    while (_clients.length > allowed) {
+      final extra = _clients.last; // Set keeps insertion order: last = newest
+      _clients.remove(extra);
+      extra.sink.close(4001, 'Terminal limit reached for your plan');
+    }
+  }
+
+  LanServerService(this._ref);
+
+  Future<void> start() async {
+    if (_server != null) return;
+
+    final router =
+        Router()
+          ..get('/ping', _ping)
+          ..get('/ws', _handleWs) // â† NEW: WebSocket upgrade endpoint
+          ..get('/orders/pending', _getPendingOrders)
+          ..patch('/orders/<orderId>/status', _updateOrderStatus)
+          ..patch(
+            '/orders/<orderId>/rounds/<round>/status',
+            _updateRoundStatus,
+          );
+
+    final handler = Pipeline()
+        .addMiddleware(_corsMiddleware())
+        .addHandler(router.call);
+
+    _server = await shelf_io.serve(handler, InternetAddress.anyIPv4, port);
+
+    // Listen for new orders on the EventBus and push to all WS clients
+    EventBus.instance.on(AppEvents.orderPlaced).listen((event) {
+      _broadcast({'type': 'order_placed', 'payload': event.payload});
+    });
+
+    // Also push status changes so kitchen sees POS-side updates
+    EventBus.instance.on(AppEvents.orderStatusChanged).listen((event) {
+      _broadcast({'type': 'order_status_changed', 'payload': event.payload});
+    });
+  }
+
+  Future<void> stop() async {
+    for (final c in _clients) {
+      c.sink.close();
+    }
+    _clients.clear();
+    await _server?.close(force: true);
+    _server = null;
+  }
+
+  bool get isRunning => _server != null;
+
+  /// Number of kitchen/LAN devices currently connected over WebSocket.
+  int get connectedClients => _clients.length;
+
+  // Shared secret negotiated at pairing time and stored in SharedPreferences.
+  // Kitchen devices read this from the pairing QR code or manual entry.
+  static String? _posKey;
+
+  /// Call this once at boot with the key loaded from SharedPreferences.
+  static void setPosKey(String key) => _posKey = key;
+
+  /// Returns the current key, generating one if none exists yet.
+  static String getPosKey() => _posKey ??= _generateKey();
+
+  static String _generateKey() {
+    return const Uuid().v4();
+  }
+
+  // â”€â”€ WebSocket handler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  //
+  // FIX: this endpoint previously accepted any connection with no auth
+  // check at all â€” unlike every REST handler below, which validates
+  // x-pos-key. webSocketHandler's inner callback doesn't receive the
+  // original Request, so the key can't be checked there; instead we wrap
+  // the upgrade itself and reject before ever calling into webSocketHandler.
+  // WebSocketChannel.connect() (the client) can't set custom headers, so
+  // the key travels as a query param on the /ws URL instead â€” see the
+  // matching change in lan_client_service.dart's _wsUrl getter.
+  Handler get _handleWs {
+    final upgrade = webSocketHandler((WebSocketChannel ws, _) {
+      // Main POS device is terminal #1; connected LAN clients are capped
+      // at maxTerminals - 1. null = unlimited (Pro).
+      final cap = maxTerminals;
+      if (cap != null && _clients.length >= cap - 1) {
+        ws.sink.close(4001, 'Terminal limit reached for your plan');
+        return;
+      }
+      _clients.add(ws);
+      // Remove client when it disconnects
+      ws.stream.listen(
+        (_) {}, // kitchen doesn't send via WS (uses HTTP PATCH instead)
+        onDone: () => _clients.remove(ws),
+        onError: (_) => _clients.remove(ws),
+        cancelOnError: true,
+      );
+    });
+
+    return (Request req) {
+      final key = req.url.queryParameters['key'];
+      if (key == null || key != _posKey) {
+        return Response.forbidden(
+          jsonEncode({'error': 'unauthorized'}),
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return upgrade(req);
+    };
+  }
+
+  /// Called by ParkedOrderService to push park/restore events to LAN clients.
+  void broadcastParkedOrderEvent(String type, Map<String, dynamic> payload) {
+    _broadcast({'type': type, 'payload': payload});
+  }
+
+  void _broadcast(Map<String, dynamic> message) {
+    if (_clients.isEmpty) return;
+    final encoded = jsonEncode(message);
+    final dead = <WebSocketChannel>[];
+    for (final c in _clients) {
+      try {
+        c.sink.add(encoded);
+      } catch (_) {
+        dead.add(c);
+      }
+    }
+    _clients.removeAll(dead);
+  }
+
+  // â”€â”€ REST handlers (unchanged) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Response _ping(Request req) {
+    // Same auth check as /orders/pending and the status PATCH â€” a caller
+    // that can reach this box but doesn't have the right key should get a
+    // distinct 403, not a 200. Previously /ping had no auth at all, so
+    // "Test Connection" could report success even with a wrong/blank key,
+    // and the real failure only surfaced later as an empty kitchen screen.
+    final key = req.headers['x-pos-key'];
+    if (key == null || key != _posKey) {
+      return Response.forbidden(
+        jsonEncode({'error': 'unauthorized'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    return Response.ok(
+      jsonEncode({'status': 'ok', 'ts': DateTime.now().toIso8601String()}),
+      headers: {'content-type': 'application/json'},
+    );
+  }
+
+  Future<Response> _getPendingOrders(Request req) async {
+    final key = req.headers['x-pos-key'];
+    if (key == null || key != _posKey) {
+      return Response.forbidden(
+        '{"error":"unauthorized"}',
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    try {
+      final businessId = req.url.queryParameters['business_id'] ?? '';
+      final orders = await _local.getActiveKitchenOrders(businessId);
+      final pending =
+          orders
+              .where(
+                (o) =>
+                    o.status == OrderStatus.pending ||
+                    o.status == OrderStatus.preparing ||
+                    o.status == OrderStatus.ready,
+              )
+              .toList();
+
+      final json =
+          pending
+              .map(
+                (o) => {
+                  'id': o.id,
+                  'order_number': o.orderNumber,
+                  'table_id': o.tableId,
+                  'order_type': o.orderType.value,
+                  'customer_name': o.customerName,
+                  'status': o.status.value,
+                  'created_at': o.createdAt.toIso8601String(),
+                  'items':
+                      o.items
+                          .where((i) => i.hasKitchenWork)
+                          .map(
+                            (i) => {
+                              'product_name': i.product.name,
+                              'quantity': i.quantity,
+                              'round': i.round,
+                              'kitchen_status': i.kitchenStatus,
+                              'notes': i.notes,
+                              if (i.isPromo) ...{
+                                'promo_id': i.promoId,
+                                'unit_price': i.effectivePrice,
+                                'components': [
+                                  for (final c in i.promoComponents!)
+                                    {
+                                      'product_id': c.productId,
+                                      'variant_id': c.variantId,
+                                      'product_name': c.productName,
+                                      'variant_name': c.variantName,
+                                      'quantity': c.quantity, // per unit
+                                      'send_to_kitchen': c.sendToKitchen,
+                                      'track_inventory': c.trackInventory,
+                                    },
+                                ],
+                              },
+                            },
+                          )
+                          .toList(),
+                },
+              )
+              .toList();
+
+      return Response.ok(
+        jsonEncode(json),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response.internalServerError(body: jsonEncode({'error': '$e'}));
+    }
+  }
+
+  Future<Response> _updateOrderStatus(Request req, String orderId) async {
+    // Auth check â€” reject requests that don't carry the shared secret
+    final key = req.headers['x-pos-key'];
+    if (key == null || key != _posKey) {
+      return Response.forbidden(
+        jsonEncode({'error': 'unauthorized'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    try {
+      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final statusStr = body['status'] as String?;
+      if (statusStr == null) {
+        return Response.badRequest(
+          body: jsonEncode({'error': 'status required'}),
+        );
+      }
+
+      final status = OrderStatusX.fromString(statusStr);
+
+      // 1. Update local DB (same as before)
+      await _local.markOrderStatus(orderId, status);
+
+      // 2. FIX: enqueue to Supabase so the status isn't lost when internet returns
+      await _ref
+          .read(syncQueueServiceProvider)
+          .enqueue(
+            operation: 'update_order_status',
+            tableName: 'orders',
+            recordId: orderId,
+            payload: {'status': statusStr},
+          );
+
+      // 3. If online right now, flush immediately â€” no need to wait for next reconnect
+      if (_ref.read(isOnlineProvider)) {
+        _ref.read(syncQueueServiceProvider).flushQueue();
+      }
+
+      // 4. Broadcast to other WS clients (same as before)
+      _broadcast({
+        'type': 'order_status_changed',
+        'payload': {'order_id': orderId, 'status': statusStr},
+      });
+
+      return Response.ok(
+        jsonEncode({'success': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response.internalServerError(body: jsonEncode({'error': '$e'}));
+    }
+  }
+
+  Future<Response> _updateRoundStatus(
+    Request req,
+    String orderId,
+    String round,
+  ) async {
+    final key = req.headers['x-pos-key'];
+    if (key == null || key != _posKey) {
+      return Response.forbidden(
+        jsonEncode({'error': 'unauthorized'}),
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    try {
+      final body = jsonDecode(await req.readAsString()) as Map<String, dynamic>;
+      final status = body['status'] as String?;
+      final r = int.tryParse(round);
+      const valid = {'pending', 'preparing', 'ready', 'served'};
+      if (status == null || !valid.contains(status) || r == null) {
+        return Response.badRequest(
+          body: jsonEncode({'error': 'status and round required'}),
+        );
+      }
+      final derived = await _local.setRoundStatus(orderId, r, status);
+      await _ref
+          .read(syncQueueServiceProvider)
+          .enqueue(
+            operation: 'update_round_status',
+            tableName: 'order_items',
+            recordId: orderId,
+            payload: {'order_id': orderId, 'round': r, 'status': status},
+          );
+      if (_ref.read(isOnlineProvider)) {
+        _ref.read(syncQueueServiceProvider).flushQueue();
+      }
+      _broadcast({
+        'type': 'order_status_changed',
+        'payload': {'order_id': orderId, 'status': derived},
+      });
+      return Response.ok(
+        jsonEncode({'success': true}),
+        headers: {'content-type': 'application/json'},
+      );
+    } catch (e) {
+      return Response.internalServerError(body: jsonEncode({'error': '$e'}));
+    }
+  }
+
+  Middleware _corsMiddleware() =>
+      (Handler handler) => (Request req) async {
+        if (req.method == 'OPTIONS') {
+          return Response.ok('', headers: _corsHeaders);
+        }
+        return (await handler(req)).change(headers: _corsHeaders);
+      };
+
+  static const _corsHeaders = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, X-POS-Key',
+  };
+}
+
+===== lib\core\services\lan_config_service.dart =====
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:network_info_plus/network_info_plus.dart';
+
+final localIpProvider = FutureProvider<String>((ref) async {
+  try {
+    final ip = await NetworkInfo().getWifiIP();
+    return ip ?? 'Unavailable';
+  } catch (_) {
+    return 'Unavailable';
+  }
+});
+
+===== lib\core\services\event_bus.dart =====
+
+// lib/core/services/event_bus.dart
+import 'dart:async';
+
+// Lightweight in-process event bus for decoupled module communication.
+// Example: kitchen listens for 'order.placed' without importing cart directly.
+
+class AppEvent {
+  final String type;
+  final Map<String, dynamic> payload;
+
+  const AppEvent(this.type, [this.payload = const {}]);
+}
+
+class EventBus {
+  EventBus._();
+  static final EventBus instance = EventBus._();
+
+  final _controller = StreamController<AppEvent>.broadcast();
+
+  Stream<AppEvent> get stream => _controller.stream;
+
+  void emit(String type, [Map<String, dynamic> payload = const {}]) {
+    _controller.add(AppEvent(type, payload));
+  }
+
+  Stream<AppEvent> on(String type) =>
+      _controller.stream.where((e) => e.type == type);
+
+  void dispose() => _controller.close();
+}
+
+// Common event type constants â€” avoids magic strings
+class AppEvents {
+  AppEvents._();
+  static const orderPlaced = 'order.placed';
+  static const orderStatusChanged = 'order.status_changed';
+  static const tableSeleced = 'table.selected';
+  static const cartCleared = 'cart.cleared';
+  static const samgyupSessionChanged = 'samgyup.session_changed';
+  static const samgyupClockChanged = 'samgyup.clock_changed';
+}
+
+===== lib\features\kitchen\kitchen_screen.dart =====
+
+// lib/features/kitchen/kitchen_screen.dart
+//
+// Kitchen display â€” owners see orders directly from Supabase.
+// Dedicated kitchen devices (DeviceRole.kitchen) use the LAN stream.
+// Falls back to Supabase polling when LAN is disconnected.
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../core/models/order.dart';
+import '../../core/models/cart_item.dart';
+import '../../core/models/product.dart';
+import '../../core/models/promo.dart';
+import '../../core/providers/lan_orders_notifier.dart';
+import '../../features/auth/auth_provider.dart';
+import '../../features/tables/table_provider.dart';
+import '../../shared/widgets/app_colors.dart';
+import '../../core/services/lan_client_service.dart';
+import '../../../main.dart' show deviceRoleProvider, DeviceRole;
+import '../../config/business_config.dart';
+import '../../core/providers/order_provider.dart';
+import '../../core/services/connectivity_service.dart';
+import '../../core/services/local_db_service.dart';
+import '../../core/services/sync_queue_service.dart';
+import '../../core/models/product_variant.dart';
+import '../../core/services/kitchen_alert_service.dart';
+import '../../core/services/lan_server_service.dart';
+
+// â”€â”€ Supabase kitchen orders provider â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+//
+// Used by owner role and as fallback when LAN is disconnected.
+// Polls every 10 seconds and also exposes a manual refresh.
+
+final _kitchenOrdersFromDbProvider =
+    AsyncNotifierProvider<_KitchenDbNotifier, List<Order>>(
+      _KitchenDbNotifier.new,
+    );
+
+typedef RoundAdvance =
+    Future<void> Function(String orderId, int round, String next);
+
+/// Stable signature of a promo line's chosen components.
+String _pickSig(List<PromoComponent> cs) {
+  final parts =
+      cs
+          .map((c) => '${c.productId}:${c.variantId ?? ''}:${c.quantity}')
+          .toList()
+        ..sort();
+  return parts.join('|');
+}
+
+/// Lines the kitchen has crossed out (done). Key = orderId|round|line index.
+final _crossedLinesProvider = StateProvider<Set<String>>((ref) => {});
+
+class _KitchenDbNotifier extends AsyncNotifier<List<Order>> {
+  @override
+  Future<List<Order>> build() async {
+    final online = ref.watch(isOnlineProvider);
+    ref.watch(syncCompleteProvider);
+    ref.watch(localOrdersRevisionProvider);
+
+    final timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (ref.read(isOnlineProvider)) ref.invalidateSelf();
+    });
+    ref.onDispose(timer.cancel);
+
+    return _fetch(online);
+  }
+
+  Future<List<Order>> _fetch(bool online) async {
+    final businessId = ref.read(businessProvider)?.id;
+    if (businessId == null || businessId.isEmpty) return [];
+    final local = ref.read(localDbServiceProvider);
+
+    if (online) {
+      try {
+        final rows = await Supabase.instance.client
+            .from('orders')
+            .select(
+              '*, order_items(*, products(id, name, price, business_id, send_to_kitchen), product_variants(id, product_id, name, price_delta, cost_price, stock_quantity, is_active))',
+            )
+            .eq('business_id', businessId)
+            .inFilter('status', ['pending', 'preparing', 'ready'])
+            .order('created_at', ascending: true);
+
+        final remote =
+            rows
+                .map((row) => _parseDbOrder(row))
+                .where((o) => o.items.isNotEmpty)
+                .toList();
+
+        final remoteIds = remote.map((o) => o.id).toSet();
+        final unsynced = await local.getUnsyncedOrderIds();
+        final localOnly =
+            (await local.getActiveKitchenOrders(businessId))
+                .where(
+                  (o) => unsynced.contains(o.id) && !remoteIds.contains(o.id),
+                )
+                .toList();
+
+        final merged = <String, Order>{};
+        for (final o in [...localOnly, ...remote]) {
+          if (merged.containsKey(o.id)) {
+            debugPrint('[Kitchen] DUPLICATE id ${o.id} #${o.orderNumber}');
+          }
+          merged[o.id] = o; // remote wins
+        }
+        return merged.values.toList()
+          ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+      } catch (e) {
+        debugPrint('[Kitchen] Supabase fetch error, using local DB: $e');
+      }
+    }
+    return (await local.getActiveKitchenOrders(
+      businessId,
+    )).where((o) => o.items.isNotEmpty).toList();
+  }
+
+  Future<void> advanceRound(String orderId, int round, String next) async {
+    state = AsyncData(
+      (state.value ?? []).map((o) {
+        if (o.id != orderId) return o;
+        final items = [
+          for (final i in o.items)
+            (i.round == round && i.kitchenStatus != 'served')
+                ? i.withKitchenStatus(next)
+                : i,
+        ];
+        return o.copyWith(
+          items: items,
+          status: OrderStatusX.fromString(
+            deriveOrderStatus(items.map((i) => i.kitchenStatus)),
+          ),
+        );
+      }).toList(),
+    );
+    try {
+      await ref
+          .read(orderServiceProvider)
+          .setRoundStatus(orderId: orderId, round: round, status: next);
+    } catch (e) {
+      debugPrint('[Kitchen] Round status error: $e');
+      ref.invalidateSelf();
+    }
+  }
+
+  Order _parseDbOrder(Map<String, dynamic> m) {
+    final rawItems =
+        (m['order_items'] as List? ?? [])
+            .cast<Map<String, dynamic>>()
+            .where((r) {
+              final k = r['line_kind'] as String? ?? 'item';
+              return k != 'package' && k != 'overtime';
+            })
+            .toList();
+
+    final items = CartItem.groupOrderItemRows<Map<String, dynamic>>(
+      rawItems,
+      promoGroupId: (map) => map['promo_group_id'] as String?,
+      isHeaderRow: (map) => map['product_id'] == null,
+      buildItem: (map) {
+        if (map['product_id'] == null) {
+          return CartItem(
+            product: Product.promo(
+              id: 'promo_${map['promo_id']}',
+              name: map['product_name'] as String? ?? 'Promo',
+              price: (map['unit_price'] as num?)?.toDouble() ?? 0.0,
+            ),
+            quantity: map['quantity'] as int? ?? 1,
+            costAtSale: (map['cost_price'] as num?)?.toDouble() ?? 0.0,
+            notes: map['notes'] as String?,
+            promoId: map['promo_id'] as String?,
+            round: map['round'] as int? ?? 1,
+            kitchenStatus: map['kitchen_status'] as String? ?? 'pending',
+          );
+        }
+        final product = map['products'] as Map<String, dynamic>? ?? {};
+        return CartItem(
+          product: Product(
+            id: product['id'] as String? ?? '',
+            businessId: product['business_id'] as String? ?? '',
+            name:
+                product['name'] as String? ??
+                map['product_name'] as String? ??
+                '',
+            price: (product['price'] as num?)?.toDouble() ?? 0.0,
+            sendToKitchen: product['send_to_kitchen'] as bool? ?? true,
+          ),
+          selectedVariant:
+              map['product_variants'] != null
+                  ? ProductVariant.fromMap(
+                    map['product_variants'] as Map<String, dynamic>,
+                  )
+                  : null,
+          quantity: map['quantity'] as int? ?? 1,
+          costAtSale: (map['cost_price'] as num?)?.toDouble() ?? 0.0,
+          notes: map['notes'] as String?,
+          round: map['round'] as int? ?? 1,
+          kitchenStatus: map['kitchen_status'] as String? ?? 'pending',
+        );
+      },
+      buildComponent: (map) {
+        final product = map['products'] as Map<String, dynamic>? ?? {};
+        return PromoComponent(
+          promoId: map['promo_id'] as String? ?? '',
+          productId: map['product_id'] as String,
+          variantId: map['variant_id'] as String?,
+          variantName:
+              (map['product_variants'] as Map<String, dynamic>?)?['name']
+                  as String?,
+          productName:
+              product['name'] as String? ??
+              map['product_name'] as String? ??
+              '',
+          quantity: map['quantity'] as int? ?? 1,
+          trackInventory: false,
+          sendToKitchen: product['send_to_kitchen'] as bool? ?? true,
+        );
+      },
+    );
+
+    final kitchenItems =
+        items.where((i) {
+          if (i.isPromo) return i.promoComponents!.any((c) => c.sendToKitchen);
+          return i.product.sendToKitchen;
+        }).toList();
+
+    return Order(
+      id: m['id'] as String,
+      businessId: m['business_id'] as String? ?? '',
+      orderNumber: m['order_number'] as int? ?? 0,
+      tableId: m['table_id'] as String?,
+      orderType: OrderTypeX.fromString(m['order_type'] as String? ?? 'walk_in'),
+      customerName: m['customer_name'] as String?,
+      notes: m['notes'] as String?,
+      status: OrderStatusX.fromString(m['status'] as String),
+      createdAt: DateTime.parse(m['created_at'] as String),
+      subtotal: (m['subtotal'] as num?)?.toDouble() ?? 0.0,
+      totalAmount: (m['total_amount'] as num?)?.toDouble() ?? 0.0,
+      items: kitchenItems,
+    );
+  }
+}
+
+// â”€â”€ KitchenScreen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+/// Mount once on the POS/admin device, outside the Kitchen screen, so new-order
+/// alerts sound on any screen. Same gating as _DbKitchenView.
+class PosKitchenAlertListener extends ConsumerWidget {
+  const PosKitchenAlertListener({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(deviceRoleProvider) == DeviceRole.kitchen) {
+      return const SizedBox.shrink();
+    }
+    ref.listen<AsyncValue<List<Order>>>(_kitchenOrdersFromDbProvider, (
+      _,
+      next,
+    ) {
+      final orders = next.valueOrNull;
+      if (orders == null) return;
+      final singleDevice =
+          (ref.read(businessConfigProvider)?.kitchenMode ?? 'single_device') ==
+          'single_device';
+      final kitchenLinked =
+          ref.read(lanServerServiceProvider).connectedClients > 0;
+      ref
+          .read(kitchenAlertEngineProvider)
+          .handleSnapshot(
+            orders,
+            source: 'db-global',
+            autoEnabled: kitchenLinked,
+            allowed: singleDevice || kitchenLinked,
+          );
+    });
+    return const SizedBox.shrink();
+  }
+}
+
+class KitchenScreen extends ConsumerStatefulWidget {
+  const KitchenScreen({super.key});
+
+  @override
+  ConsumerState<KitchenScreen> createState() => _KitchenScreenState();
+}
+
+class _KitchenScreenState extends ConsumerState<KitchenScreen>
+    with WidgetsBindingObserver {
+  // Whether this screen is using LAN mode (kitchen device) or DB mode (owner)
+  bool get _isOwnerMode {
+    final role = ref.read(deviceRoleProvider);
+    if (role == DeviceRole.kitchen) return false;
+    // Single-device mode: POS and kitchen run on the same device
+    final kitchenMode =
+        ref.read(businessConfigProvider)?.kitchenMode ?? 'single_device';
+    return kitchenMode == 'single_device' || role == DeviceRole.pos;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    ref.read(kitchenAlertEngineProvider).resetSession(); // startup baseline
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_isOwnerMode) _connect();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_isOwnerMode) _connect();
+  }
+
+  void _connect() {
+    final ip = ref.read(cashierIpProvider) ?? '';
+    if (ip.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No POS IP configured. Go to Settings â†’ LAN Connection.',
+            ),
+            duration: Duration(seconds: 5),
+          ),
+        );
+      }
+      return;
+    }
+    ref.read(cashierIpProvider.notifier).state = ip;
+    final businessId = ref.read(businessProvider)?.id ?? '';
+    ref.read(kitchenStateProvider.notifier).connect(businessId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // â”€â”€ Owner / POS device: read directly from Supabase â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    if (_isOwnerMode) {
+      return _DbKitchenView();
+    }
+
+    // â”€â”€ Kitchen device: use LAN stream, fall back to Supabase if offline â”€â”€
+    // The POS refused this device (plan terminal limit). Don't fall through
+    // to the Supabase view below, or the cap would be silently bypassed.
+    if (ref.watch(terminalLimitReachedProvider)) {
+      return _TerminalLimitView(
+        onRetry:
+            () => ref
+                .read(lanClientServiceProvider)
+                .retryAfterLimit(ref.read(businessProvider)?.id ?? ''),
+      );
+    }
+
+    final kitchenState = ref.watch(kitchenStateProvider);
+    final isOffline =
+        kitchenState.connection == LanConnectionState.disconnected;
+
+    // If LAN is disconnected, fall back to DB view automatically
+    if (isOffline) {
+      return _DbKitchenView(showLanBanner: true);
+    }
+
+    return _KitchenBody(
+      orders: kitchenState.orders,
+      connection: kitchenState.connection,
+      onAdvanceStatus:
+          (orderId, round, next) => ref
+              .read(kitchenStateProvider.notifier)
+              .advanceRound(orderId, round, next),
+    );
+  }
+}
+
+// â”€â”€ DB-backed kitchen view (owner mode + LAN fallback) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _DbKitchenView extends ConsumerWidget {
+  final bool showLanBanner;
+  const _DbKitchenView({this.showLanBanner = false});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ordersAsync = ref.watch(_kitchenOrdersFromDbProvider);
+
+    // Alerts from the Supabase view:
+    //  - showLanBanner == true  -> dedicated kitchen device, LAN down: default ON
+    //  - otherwise (owner/POS)  -> only if single-device mode AND user enabled it
+    ref.listen<AsyncValue<List<Order>>>(_kitchenOrdersFromDbProvider, (
+      _,
+      next,
+    ) {
+      final orders = next.valueOrNull;
+      if (orders == null) return;
+      final singleDevice =
+          (ref.read(businessConfigProvider)?.kitchenMode ?? 'single_device') ==
+          'single_device';
+      final kitchenLinked =
+          ref.read(lanServerServiceProvider).connectedClients > 0;
+      ref
+          .read(kitchenAlertEngineProvider)
+          .handleSnapshot(
+            orders,
+            source: showLanBanner ? 'db-fallback' : 'db',
+            autoEnabled: showLanBanner || kitchenLinked,
+            allowed: showLanBanner || singleDevice || kitchenLinked,
+          );
+    });
+
+    return ordersAsync.when(
+      skipLoadingOnReload: true,
+      loading:
+          () =>
+              const Scaffold(body: Center(child: CircularProgressIndicator())),
+      error:
+          (e, _) =>
+              Scaffold(body: Center(child: Text('Error loading orders: $e'))),
+      data:
+          (orders) => _KitchenBody(
+            orders: orders,
+            // Owner always shows as "connected" since they read from DB directly
+            connection:
+                showLanBanner
+                    ? LanConnectionState.disconnected
+                    : LanConnectionState.connected,
+            isDbMode: true,
+            onAdvanceStatus:
+                (orderId, round, next) => ref
+                    .read(_kitchenOrdersFromDbProvider.notifier)
+                    .advanceRound(orderId, round, next),
+          ),
+    );
+  }
+}
+
+// â”€â”€ Shared kitchen body â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _KitchenBody extends StatelessWidget {
+  final List<Order> orders;
+  final LanConnectionState connection;
+  final bool isDbMode;
+  final RoundAdvance onAdvanceStatus;
+
+  const _KitchenBody({
+    required this.orders,
+    required this.connection,
+    required this.onAdvanceStatus,
+    this.isDbMode = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    OrderStatus effective(Order o) =>
+        o.items.isEmpty
+            ? o.status
+            : OrderStatusX.fromString(
+              deriveOrderStatus(o.items.map((i) => i.kitchenStatus)),
+            );
+    final pending =
+        orders.where((o) => effective(o) == OrderStatus.pending).toList();
+    final preparing =
+        orders.where((o) => effective(o) == OrderStatus.preparing).toList();
+    final ready =
+        orders.where((o) => effective(o) == OrderStatus.ready).toList();
+
+    return Scaffold(
+      backgroundColor: AppColors.surface,
+      body: Column(
+        children: [
+          // Show LAN banner only for kitchen devices that are offline
+          if (!isDbMode) _ConnectionBanner(state: connection),
+
+          // Header
+          Container(
+            color: Colors.black87,
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 14),
+            child: Row(
+              children: [
+                const Text(
+                  'Kitchen Display',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+                const Spacer(),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isDbMode)
+                      _DbModeIndicator()
+                    else
+                      _LanIndicator(state: connection),
+                    const SizedBox(width: 12),
+                    _KitchenStat(
+                      label: 'Pending',
+                      count: pending.length,
+                      color: AppColors.warning,
+                    ),
+                    const SizedBox(width: 8),
+                    _KitchenStat(
+                      label: 'Preparing',
+                      count: preparing.length,
+                      color: AppColors.info,
+                    ),
+                    const SizedBox(width: 8),
+                    _KitchenStat(
+                      label: 'Ready',
+                      count: ready.length,
+                      color: AppColors.success,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          // Columns
+          Expanded(
+            child:
+                orders.isEmpty
+                    ? _EmptyKitchen(isDbMode: isDbMode)
+                    : LayoutBuilder(
+                      builder: (context, c) {
+                        final row = Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _KitchenColumn(
+                              title: 'Pending',
+                              color: AppColors.warning,
+                              orders: pending,
+                              onAdvanceStatus: onAdvanceStatus,
+                            ),
+                            _KitchenColumn(
+                              title: 'Preparing',
+                              color: AppColors.info,
+                              orders: preparing,
+                              onAdvanceStatus: onAdvanceStatus,
+                            ),
+                            _KitchenColumn(
+                              title: 'Ready',
+                              color: AppColors.success,
+                              orders: ready,
+                              onAdvanceStatus: onAdvanceStatus,
+                            ),
+                          ],
+                        );
+                        if (c.maxWidth >= 720) return row;
+                        // Narrow window: scroll sideways instead of overflowing.
+                        return SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: SizedBox(
+                            width: 900,
+                            height: c.maxHeight,
+                            child: row,
+                          ),
+                        );
+                      },
+                    ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// â”€â”€ Connection banner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _TerminalLimitView extends StatelessWidget {
+  final VoidCallback onRetry;
+  const _TerminalLimitView({required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.surface,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.devices_other_rounded,
+                  size: 48,
+                  color: AppColors.warning.withValues(alpha: 0.8),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Terminal limit reached',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  "Your plan doesn't allow any more connected devices. "
+                  'Disconnect another device or upgrade your plan, '
+                  'then tap Retry.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.4,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConnectionBanner extends StatelessWidget {
+  final LanConnectionState state;
+  const _ConnectionBanner({required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    final (text, color) = switch (state) {
+      LanConnectionState.disconnected => (
+        'Not connected to POS â€” showing orders from server instead',
+        Colors.orange.shade700,
+      ),
+      LanConnectionState.connecting => (
+        'Connecting to POS...',
+        Colors.orange.shade700,
+      ),
+      LanConnectionState.polling => (
+        'Live link degraded â€” polling every 5 s',
+        Colors.orange.shade600,
+      ),
+      LanConnectionState.connected => ('', Colors.transparent),
+    };
+
+    if (state == LanConnectionState.connected) return const SizedBox.shrink();
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      width: double.infinity,
+      color: color,
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
+      child: Row(
+        children: [
+          const Icon(Icons.wifi_off, size: 14, color: Colors.white),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// â”€â”€ DB mode indicator â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _DbModeIndicator extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: const BoxDecoration(
+            color: AppColors.success,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 5),
+        const Text(
+          'Live',
+          style: TextStyle(
+            color: AppColors.success,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// â”€â”€ LAN indicator dot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _LanIndicator extends StatelessWidget {
+  final LanConnectionState state;
+  const _LanIndicator({required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (state) {
+      LanConnectionState.connected => AppColors.success,
+      LanConnectionState.polling => AppColors.warning,
+      _ => Colors.red,
+    };
+    final label = switch (state) {
+      LanConnectionState.connected => 'LAN live',
+      LanConnectionState.polling => 'Polling',
+      LanConnectionState.connecting => 'Connecting',
+      LanConnectionState.disconnected => 'Offline',
+    };
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: TextStyle(
+            color: color,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// â”€â”€ Empty state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _EmptyKitchen extends StatelessWidget {
+  final bool isDbMode;
+  const _EmptyKitchen({this.isDbMode = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.kitchen_outlined,
+            size: 48,
+            color: AppColors.textSecondary.withValues(alpha: 0.25),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'No active orders',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 15),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            isDbMode
+                ? 'Refreshes every 10 seconds'
+                : 'Waiting for orders from POS',
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// â”€â”€ Column â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _KitchenColumn extends StatelessWidget {
+  final String title;
+  final Color color;
+  final List<Order> orders;
+  final RoundAdvance onAdvanceStatus;
+
+  const _KitchenColumn({
+    required this.title,
+    required this.color,
+    required this.orders,
+    required this.onAdvanceStatus,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        margin: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.divider),
+        ),
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.08),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(13),
+                ),
+                border: Border(bottom: BorderSide(color: AppColors.divider)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: color,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (orders.isNotEmpty)
+                    Text(
+                      '${orders.length}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: color,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child:
+                  orders.isEmpty
+                      ? Center(
+                        child: Text(
+                          'No orders',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary.withValues(
+                              alpha: 0.4,
+                            ),
+                          ),
+                        ),
+                      )
+                      : ListView.separated(
+                        padding: const EdgeInsets.all(10),
+                        itemCount: orders.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder:
+                            (_, i) => _KitchenOrderCard(
+                              key: ValueKey(
+                                '${orders[i].id}-${orders[i].status}',
+                              ),
+                              order: orders[i],
+                              onAdvanceStatus: onAdvanceStatus,
+                            ),
+                      ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// â”€â”€ Kitchen order card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _KitchenOrderCard extends ConsumerStatefulWidget {
+  final Order order;
+  final RoundAdvance onAdvanceStatus;
+
+  const _KitchenOrderCard({
+    super.key,
+    required this.order,
+    required this.onAdvanceStatus,
+  });
+
+  @override
+  ConsumerState<_KitchenOrderCard> createState() => _KitchenOrderCardState();
+}
+
+class _KitchenOrderCardState extends ConsumerState<_KitchenOrderCard> {
+  String? _busyRound;
+  late Timer _ageTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ageTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ageTimer.cancel();
+    super.dispose();
+  }
+
+  Future<void> _advance(int round, String next) async {
+    setState(() => _busyRound = '$round');
+    try {
+      await widget.onAdvanceStatus(widget.order.id, round, next);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busyRound = null);
+    }
+  }
+
+  /// Who the food is for: "TABLE 1", "TABLE 1 Â· Juan", "TAKEOUT Â· Juan"...
+  String _whereLabel() {
+    final o = widget.order;
+    final name = (o.customerName?.isNotEmpty ?? false) ? o.customerName! : null;
+    final tableId = o.tableId;
+    String base;
+    if (tableId != null && tableId.isNotEmpty) {
+      final n = ref.read(tableProvider).tableNameForUuid(tableId);
+      base =
+          n != null
+              ? 'TABLE $n'
+              : 'TABLE â€¦${tableId.substring(tableId.length - 6)}';
+    } else {
+      base = switch (o.orderType) {
+        OrderType.takeOut => 'TAKEOUT',
+        OrderType.delivery => 'DELIVERY',
+        OrderType.walkIn => 'WALK-IN',
+      };
+    }
+    return name != null ? '$base Â· $name' : base;
+  }
+
+  String _formatAge(Duration d) {
+    if (d.inMinutes < 1) return '< 1 min';
+    if (d.inMinutes < 60) return '${d.inMinutes} min';
+    return '${d.inHours}h ${d.inMinutes.remainder(60)}m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final order = widget.order;
+    final age = DateTime.now().difference(order.createdAt);
+
+    final rounds = <int, List<CartItem>>{};
+    for (final i in order.items) {
+      rounds.putIfAbsent(i.round, () => []).add(i);
+    }
+    final keys = rounds.keys.toList()..sort();
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _whereLabel(),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: AppColors.divider),
+                ),
+                child: Text(
+                  _formatAge(age),
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Text(
+            'Order #${order.displayNumber}',
+            style: const TextStyle(
+              fontSize: 11,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          if (order.notes?.trim().isNotEmpty ?? false) ...[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'NOTE: ${order.notes}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (keys.isEmpty)
+            const Text(
+              'Loading items...',
+              style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+            )
+          else
+            for (final r in keys) _roundSection(r, rounds[r]!, keys.length > 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _roundSection(int round, List<CartItem> lines, bool showHeader) {
+    final status = lines.first.kitchenStatus;
+    final served = status == 'served';
+    final (label, color, next) = switch (status) {
+      'pending' => ('Start Preparing', AppColors.warning, 'preparing'),
+      'preparing' => ('Mark Ready', AppColors.info, 'ready'),
+      'ready' => ('Mark Served', AppColors.success, 'served'),
+      _ => ('', AppColors.textSecondary, ''),
+    };
+    final tag = switch (status) {
+      'pending' => 'NEW',
+      'preparing' => 'PREPARING',
+      'ready' => 'READY',
+      _ => 'SERVED',
+    };
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: served ? Colors.transparent : color.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: served ? AppColors.divider : color.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (showHeader)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Text(
+                    'ROUND $round',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: served ? AppColors.textSecondary : color,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    tag,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color:
+                          served
+                              ? AppColors.textSecondary
+                              : color.withValues(alpha: 0.8),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ..._linesFor(round, lines, served),
+          if (!served) ...[
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              height: 34,
+              child:
+                  _busyRound == '$round'
+                      ? const Center(
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      )
+                      : ElevatedButton(
+                        onPressed: () => _advance(round, next),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: color,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          padding: EdgeInsets.zero,
+                        ),
+                        child: Text(
+                          label,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _toggleLine(String key) {
+    final cur = ref.read(_crossedLinesProvider);
+    ref.read(_crossedLinesProvider.notifier).state =
+        cur.contains(key) ? ({...cur}..remove(key)) : {...cur, key};
+  }
+
+  List<Widget> _linesFor(int round, List<CartItem> items, bool served) {
+    final out = <Widget>[];
+    for (var n = 0; n < items.length; n++) {
+      final item = items[n];
+      if (item.isPromo) {
+        final comps = item.promoComponents!;
+        final sig = _pickSig(comps);
+        var noteShown = false;
+        for (var j = 0; j < comps.length; j++) {
+          final c = comps[j];
+          if (!c.sendToKitchen) continue;
+          final showNote = !noteShown && (item.notes?.isNotEmpty ?? false);
+          noteShown = noteShown || showNote;
+          out.add(
+            _kitchenLine(
+              lineKey:
+                  '${widget.order.id}|$round|${item.promoId ?? item.product.name}|$sig|${c.productId}|${c.variantId ?? ''}',
+              quantity: c.quantity * item.quantity,
+              name:
+                  c.variantName != null
+                      ? '${c.productName} (${c.variantName})'
+                      : c.productName,
+              subtitle: item.product.name,
+              notes: showNote ? item.notes : null,
+              served: served,
+            ),
+          );
+        }
+      } else {
+        out.add(
+          _kitchenLine(
+            lineKey:
+                '${widget.order.id}|$round|${item.product.id}|${item.selectedVariant?.id ?? ''}|${item.notes ?? ''}',
+            quantity: item.quantity,
+            name: item.product.name,
+            subtitle: item.selectedVariant?.name,
+            subtitleColor: AppColors.info,
+            notes: item.notes,
+            served: served,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  Widget _kitchenLine({
+    required String lineKey,
+    required int quantity,
+    required String name,
+    String? subtitle,
+    Color subtitleColor = AppColors.warning,
+    String? notes,
+    bool served = false,
+  }) {
+    final crossed = ref.watch(_crossedLinesProvider).contains(lineKey);
+    final done = served || crossed;
+    final grey = AppColors.textSecondary.withValues(alpha: 0.6);
+    final strike = done ? TextDecoration.lineThrough : null;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: served ? null : () => _toggleLine(lineKey),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color:
+                    crossed
+                        ? AppColors.success.withValues(alpha: 0.15)
+                        : AppColors.primary.withValues(
+                          alpha: served ? 0.04 : 0.1,
+                        ),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Center(
+                child:
+                    crossed
+                        ? const Icon(
+                          Icons.check,
+                          size: 14,
+                          color: AppColors.success,
+                        )
+                        : Text(
+                          '$quantity',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: served ? grey : AppColors.primary,
+                          ),
+                        ),
+              ),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    crossed ? '$quantityÃ— $name' : name,
+                    style: TextStyle(
+                      fontSize: 13,
+                      decoration: strike,
+                      color: done ? grey : AppColors.textPrimary,
+                    ),
+                  ),
+                  if (subtitle != null)
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        decoration: strike,
+                        color: done ? grey : subtitleColor,
+                      ),
+                    ),
+                  if (notes != null && notes.isNotEmpty)
+                    Text(
+                      notes,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontStyle: FontStyle.italic,
+                        decoration: strike,
+                        color: done ? grey : AppColors.warning,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// â”€â”€ Stat pill â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _KitchenStat extends StatelessWidget {
+  final String label;
+  final int count;
+  final Color color;
+
+  const _KitchenStat({
+    required this.label,
+    required this.count,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: [
+          Text(
+            '$count',
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w800,
+              fontSize: 14,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(color: color.withValues(alpha: 0.8), fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+===== lib\features\settings\widgets\kitchen_settings_section.dart =====
+
+// lib/features/settings/widgets/kitchen_settings_section.dart
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../shared/widgets/app_colors.dart';
+import '../../../config/business_config.dart';
+import 'kitchen_sound_section.dart';
+
+/// Kitchen settings: display-mode picker + sound alert settings.
+class KitchenModeSelector extends StatelessWidget {
+  final BusinessConfig config;
+  const KitchenModeSelector({super.key, required this.config});
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [_KitchenModeCard(config: config), const KitchenSoundSection()],
+  );
+}
+
+class _KitchenModeCard extends ConsumerWidget {
+  final BusinessConfig config;
+  const _KitchenModeCard({required this.config});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isSingle = config.kitchenMode == 'single_device';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Kitchen display mode',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _ModeCard(
+                  icon: Icons.smartphone_rounded,
+                  label: 'Same device',
+                  description: 'Kitchen tab on this phone or tablet',
+                  selected: isSingle,
+                  onTap: () => _save(ref, 'single_device'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _ModeCard(
+                  icon: Icons.devices_rounded,
+                  label: 'Dedicated device',
+                  description: 'Separate tablet on the same WiFi',
+                  selected: !isSingle,
+                  onTap: () => _save(ref, 'dedicated_device'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Contextual hint
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: AppColors.primary.withValues(alpha: 0.15),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 14,
+                  color: AppColors.primary.withValues(alpha: 0.7),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isSingle
+                        ? 'Orders appear directly in the Kitchen tab on this device. No WiFi setup needed.'
+                        : 'Go to Settings â†’ LAN Connection on the kitchen tablet and enter this device\'s IP address.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: AppColors.primary.withValues(alpha: 0.8),
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _save(WidgetRef ref, String mode) {
+    ref
+        .read(settingsProvider.notifier)
+        .saveConfig(config.copyWith(kitchenMode: mode));
+  }
+}
+
+// â”€â”€ Mode card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+class _ModeCard extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String description;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ModeCard({
+    required this.icon,
+    required this.label,
+    required this.description,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color:
+              selected
+                  ? AppColors.primary.withValues(alpha: 0.07)
+                  : AppColors.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? AppColors.primary : AppColors.divider,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: selected ? AppColors.primary : AppColors.textSecondary,
+                ),
+                const Spacer(),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: selected ? AppColors.primary : Colors.transparent,
+                    border: Border.all(
+                      color:
+                          selected
+                              ? AppColors.primary
+                              : AppColors.textSecondary.withValues(alpha: 0.4),
+                      width: 1.5,
+                    ),
+                  ),
+                  child:
+                      selected
+                          ? const Icon(
+                            Icons.check_rounded,
+                            size: 10,
+                            color: Colors.white,
+                          )
+                          : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: selected ? AppColors.primary : AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              description,
+              style: const TextStyle(
+                fontSize: 10,
+                color: AppColors.textSecondary,
+                height: 1.3,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+===== lib\features\settings\widgets\kitchen_sound_section.dart =====
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../main.dart' show deviceRoleProvider, DeviceRole;
+import '../../../core/services/kitchen_alert_service.dart';
+import '../../../core/services/kitchen_sound_settings.dart';
+import '../../../shared/widgets/app_colors.dart';
+
+class KitchenSoundSection extends ConsumerWidget {
+  const KitchenSoundSection({super.key});
+
+  void _snack(BuildContext ctx, String msg, {bool error = false}) {
+    ScaffoldMessenger.of(ctx).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: error ? Colors.red : null),
+    );
+  }
+
+  Future<void> _preview(
+    BuildContext ctx,
+    WidgetRef ref,
+    KitchenSoundSettings s,
+  ) async {
+    final warn = await ref
+        .read(kitchenAlertServiceProvider)
+        .play(s, preview: true);
+    if (warn != null && ctx.mounted) _snack(ctx, warn, error: true);
+  }
+
+  Future<void> _import(BuildContext ctx, WidgetRef ref) async {
+    final r = await ref.read(kitchenAlertServiceProvider).importCustom();
+    if (r.cancelled) return;
+    if (r.error != null) {
+      if (ctx.mounted) _snack(ctx, r.error!, error: true);
+      return;
+    }
+    await ref
+        .read(kitchenSoundSettingsProvider.notifier)
+        .setCustom(r.path!, r.name!);
+    if (ctx.mounted) _snack(ctx, 'Imported ${r.name}');
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(kitchenSoundSettingsProvider);
+    final notifier = ref.read(kitchenSoundSettingsProvider.notifier);
+    final isKitchenDevice = ref.watch(deviceRoleProvider) == DeviceRole.kitchen;
+    final effective = s.enabledOverride ?? isKitchenDevice;
+    final hasCustom = s.customPath != null;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Kitchen sound alerts',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.divider),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Play sound when a new kitchen order arrives',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    s.enabledOverride == null
+                        ? (isKitchenDevice
+                            ? 'Auto: ON for this dedicated kitchen device'
+                            : 'Auto: OFF on this device (turn on to enable)')
+                        : 'Set manually for this device',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  value: effective,
+                  onChanged: (v) => notifier.setEnabled(v),
+                ),
+                const Divider(height: 16),
+                for (final b in kBuiltInSounds)
+                  _SoundRow(
+                    label: b.label,
+                    selected: s.soundId == b.id,
+                    onSelect: () => notifier.setSound(b.id),
+                    onPreview:
+                        () => _preview(
+                          context,
+                          ref,
+                          s.copyWith(soundId: b.id, repeat: 1),
+                        ),
+                  ),
+                _SoundRow(
+                  label:
+                      hasCustom
+                          ? 'Custom: ${s.customName ?? 'imported sound'}'
+                          : 'Custom sound (none imported)',
+                  selected: s.soundId == kCustomSoundId,
+                  onSelect:
+                      hasCustom
+                          ? () => notifier.setSound(kCustomSoundId)
+                          : null,
+                  onPreview:
+                      hasCustom
+                          ? () => _preview(
+                            context,
+                            ref,
+                            s.copyWith(soundId: kCustomSoundId, repeat: 1),
+                          )
+                          : null,
+                  trailing: TextButton(
+                    onPressed: () => _import(context, ref),
+                    child: Text(hasCustom ? 'Replaceâ€¦' : 'Importâ€¦'),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'WAV, MP3 or OGG, up to 5 MB. OGG is not supported on Windows.',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const Divider(height: 20),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.volume_up_rounded,
+                      size: 18,
+                      color: AppColors.textSecondary,
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: s.volume,
+                        divisions: 20,
+                        label: '${(s.volume * 100).round()}%',
+                        onChanged: (v) => notifier.setVolume(v),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 40,
+                      child: Text(
+                        '${(s.volume * 100).round()}%',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    const Text('Repeat', style: TextStyle(fontSize: 12)),
+                    const SizedBox(width: 12),
+                    for (final n in [1, 2, 3])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text('${n}x'),
+                          selected: s.repeat == n,
+                          onSelected: (_) => notifier.setRepeat(n),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: () => _preview(context, ref, s),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      label: const Text('Test sound'),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () async {
+                        await notifier.restoreDefaults();
+                        if (context.mounted) {
+                          _snack(
+                            context,
+                            'Sound settings restored to defaults',
+                          );
+                        }
+                      },
+                      child: const Text('Restore defaults'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SoundRow extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback? onSelect;
+  final VoidCallback? onPreview;
+  final Widget? trailing;
+  const _SoundRow({
+    required this.label,
+    required this.selected,
+    required this.onSelect,
+    required this.onPreview,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onSelect,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Icon(
+              selected
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked,
+              size: 18,
+              color: selected ? AppColors.primary : AppColors.textSecondary,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color:
+                      onSelect == null
+                          ? AppColors.textSecondary
+                          : AppColors.textPrimary,
+                ),
+              ),
+            ),
+            if (trailing != null) trailing!,
+            IconButton(
+              tooltip: 'Preview',
+              icon: const Icon(Icons.play_circle_outline_rounded, size: 22),
+              onPressed: onPreview,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

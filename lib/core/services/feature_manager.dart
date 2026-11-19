@@ -19,6 +19,7 @@ class AppFeature {
   static const String excelExport = 'excel_export';
   static const String auditExport = 'audit_export';
   static const String customRoles = 'custom_roles';
+  static const String samgyup = 'samgyup';
 }
 
 // ── Plan limits ───────────────────────────────────────────────────────────────
@@ -101,11 +102,28 @@ const _proLimits = PlanLimits(
   customRolesIncluded: true,
 );
 
-PlanLimits limitsFor(SubscriptionPlan plan) => switch (plan) {
-  SubscriptionPlan.starter => _starterLimits,
-  SubscriptionPlan.growth => _growthLimits,
-  SubscriptionPlan.pro => _proLimits,
-};
+// Growth for Samgyup / Korean BBQ: sized for a large dining floor.
+const _samgyupGrowthLimits = PlanLimits(
+  maxTerminals: 8,
+  maxStaffAccounts: null,
+  maxActivePromos: null,
+  maxTables: 60,
+  maxRooms: 5,
+  maxKitchenStations: 3,
+  storageQuotaMb: 5120,
+  kitchenIncluded: true,
+  tablesIncluded: true,
+  excelExportIncluded: true,
+  auditExportIncluded: true,
+  customRolesIncluded: false,
+);
+
+PlanLimits limitsFor(SubscriptionPlan plan, {bool samgyup = false}) =>
+    switch (plan) {
+      SubscriptionPlan.starter => _starterLimits,
+      SubscriptionPlan.growth => samgyup ? _samgyupGrowthLimits : _growthLimits,
+      SubscriptionPlan.pro => _proLimits,
+    };
 
 // ── FeatureManager ────────────────────────────────────────────────────────────
 
@@ -117,6 +135,7 @@ class FeatureManager {
   final bool configBarcodeEnabled;
   final bool configKitchenEnabled;
   final bool configTablesEnabled;
+  final bool configSamgyupEnabled; // business_configs.dining_mode == 'samgyup'
   final bool enforce;
 
   const FeatureManager(
@@ -124,6 +143,7 @@ class FeatureManager {
     this.configBarcodeEnabled = false,
     this.configKitchenEnabled = false,
     this.configTablesEnabled = false,
+    this.configSamgyupEnabled = false,
     this.enforce = kEnforceCoreAccess,
   });
 
@@ -133,7 +153,7 @@ class FeatureManager {
   SubscriptionPlan get currentPlan =>
       _business?.subscriptionPlan ?? SubscriptionPlan.starter;
 
-  PlanLimits get limits => limitsFor(currentPlan);
+  PlanLimits get limits => limitsFor(currentPlan, samgyup: configSamgyupEnabled); 
 
   // Core features (pos/orders/inventory/credits/shifts/barcode) require the
   // business to be active AND either on a live trial or a live paid
@@ -176,6 +196,11 @@ class FeatureManager {
         return limits.kitchenIncluded && configKitchenEnabled;
       case AppFeature.tables:
         return limits.tablesIncluded && configTablesEnabled;
+      case AppFeature.samgyup:
+        return configSamgyupEnabled &&
+            currentPlan != SubscriptionPlan.starter &&
+            limits.tablesIncluded &&
+            limits.kitchenIncluded;
       case AppFeature.excelExport:
         return limits.excelExportIncluded;
       case AppFeature.auditExport:
@@ -198,6 +223,7 @@ class FeatureManager {
   bool get canAccessReports => hasFeature(AppFeature.reports);
   bool get canAccessKitchen => hasFeature(AppFeature.kitchen);
   bool get canAccessTables => hasFeature(AppFeature.tables);
+  bool get isSamgyupMode => hasFeature(AppFeature.samgyup);
 
   /// Restaurant mode = kitchen or tables enabled. Drives Open Tickets and
   /// hides Utang.

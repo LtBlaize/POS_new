@@ -20,6 +20,7 @@ final pendingOwnerPinProvider = StateProvider<String?>((ref) => null);
 final pendingFullNameProvider = StateProvider<String?>((ref) => null);
 final pendingBusinessNameProvider = StateProvider<String?>((ref) => null);
 final pendingBusinessTypeProvider = StateProvider<String?>((ref) => null);
+final pendingDiningModeProvider = StateProvider<String?>((ref) => null);
 
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});

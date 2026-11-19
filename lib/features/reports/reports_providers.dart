@@ -12,6 +12,8 @@ import '../../core/services/connectivity_service.dart';
 import '../../core/services/local_db_service.dart';
 import '../../features/auth/auth_provider.dart';
 import '../../core/providers/app_context_provider.dart';
+import 'discount_report_math.dart';
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DAILY REPORT MODELS
@@ -77,6 +79,13 @@ class DailyReport {
   final double totalTaxCollected;
   final double totalDiscount;
   final Map<String, double> discountByStaff;
+  final double itemDiscountTotal;
+  final double orderDiscountTotal;
+  final int complimentaryQty;
+  final double complimentaryValue;
+  final double grossSales; // netSales + totalDiscount
+  final double netSales; // after discounts, excl. VAT and tips
+  final int discountDataGaps; // lines we could not price
   final double creditGiven; // utang sold in range (NOT revenue)
   final double creditCollected; // utang payments collected (revenue)
   final double tipsTotal; // tips (NOT revenue)
@@ -100,6 +109,13 @@ class DailyReport {
     this.totalTaxCollected = 0,
     this.totalDiscount = 0,
     this.discountByStaff = const {},
+    this.itemDiscountTotal = 0,
+    this.orderDiscountTotal = 0,
+    this.complimentaryQty = 0,
+    this.complimentaryValue = 0,
+    this.grossSales = 0,
+    this.netSales = 0,
+    this.discountDataGaps = 0,
     this.creditGiven = 0,
     this.creditCollected = 0,
     this.tipsTotal = 0,
@@ -518,6 +534,7 @@ final dailyReportProvider = FutureProvider.family<DailyReport, DateTime>((
       fromCache: false,
       creditCollected: collected,
     );
+    
 
     await local.upsertReportDay(
       date: dateKey,
@@ -719,6 +736,7 @@ Future<DailyReport> _loadFromCache(
 
 const _kReportOrderColumns =
     '*, order_items(product_name, quantity, subtotal, cost_at_sale, '
+    'unit_price, discount_amount, discount_type, line_kind, '
     'products(category_name)), staff_members(name), '
     'order_payments(method, amount)';
 
@@ -785,6 +803,10 @@ Future<double> _fetchCreditCollected(
   return (rows as List).fold<double>(0, (s, r) => s + _num(r['amount']));
 }
 
+/// Test entry point for [_buildReport].
+DailyReport buildReportForTest(List<Map<String, dynamic>> orders) =>
+    _buildReport(orders, fromCache: false);
+
 DailyReport _buildReport(
   List<Map<String, dynamic>> orders, {
   required bool fromCache,
@@ -795,6 +817,9 @@ DailyReport _buildReport(
   double totalTax = 0;
   double totalTips = 0;
   double totalDiscount = 0;
+  double itemDiscountTotal = 0, orderDiscountTotal = 0;
+  double complimentaryValue = 0, netSalesSum = 0;
+  int complimentaryQty = 0, dataGaps = 0;
   double creditGiven = 0;
   final Map<String, double> discountByStaff = {};
   int completed = 0;
@@ -815,6 +840,7 @@ DailyReport _buildReport(
     if (paidAt == null) continue; // unpaid is not a sale
 
     final net = _netSale(row);
+    netSalesSum += net;
     completed++;
     totalTips += _num(row['tip_amount']);
     totalTax += _num(row['tax_amount']);
@@ -852,7 +878,16 @@ DailyReport _buildReport(
     final h = paidAt.toLocal().hour;
     hourMap[h] = (hourMap[h] ?? 0) + counted;
 
-    final disc = _num(row['discount_amount']);
+    final orderDisc = _num(row['discount_amount']);
+    final itemSum = summarizeItemDiscounts(
+      row['order_items'] as List? ?? const [],
+    );
+    final disc = orderDisc + itemSum.discount;
+    orderDiscountTotal += orderDisc;
+    itemDiscountTotal += itemSum.discount;
+    complimentaryQty += itemSum.complimentaryQty;
+    complimentaryValue += itemSum.complimentaryValue;
+    dataGaps += itemSum.dataGaps;
     totalDiscount += disc;
     if (disc > 0) {
       final staffRow = row['staff_members'] as Map<String, dynamic>?;
@@ -917,6 +952,13 @@ DailyReport _buildReport(
     totalCogs: totalCogs,
     grossProfit: grossProfit,
     totalTaxCollected: totalTax,
+    itemDiscountTotal: itemDiscountTotal,
+    orderDiscountTotal: orderDiscountTotal,
+    complimentaryQty: complimentaryQty,
+    complimentaryValue: complimentaryValue,
+    netSales: netSalesSum,
+    grossSales: netSalesSum + totalDiscount,
+    discountDataGaps: dataGaps,
     totalDiscount: totalDiscount,
     discountByStaff: discountByStaff,
     creditGiven: creditGiven,
@@ -1021,6 +1063,13 @@ CashierShift shiftFromRow(Map<String, dynamic> r) => CashierShift(
 extension DailyReportCopyWith on DailyReport {
   DailyReport copyWith({
     double? totalRevenue,
+    double? itemDiscountTotal,
+    double? orderDiscountTotal,
+    int? complimentaryQty,
+    double? complimentaryValue,
+    double? grossSales,
+    double? netSales,
+    int? discountDataGaps,    
     int? totalOrders,
     double? avgOrderValue,
     Map<String, double>? revenueByPayment,
@@ -1041,6 +1090,13 @@ extension DailyReportCopyWith on DailyReport {
   }) => DailyReport(
     totalRevenue: totalRevenue ?? this.totalRevenue,
     totalOrders: totalOrders ?? this.totalOrders,
+    itemDiscountTotal: itemDiscountTotal ?? this.itemDiscountTotal,
+    orderDiscountTotal: orderDiscountTotal ?? this.orderDiscountTotal,
+    complimentaryQty: complimentaryQty ?? this.complimentaryQty,
+    complimentaryValue: complimentaryValue ?? this.complimentaryValue,
+    grossSales: grossSales ?? this.grossSales,
+    netSales: netSales ?? this.netSales,
+    discountDataGaps: discountDataGaps ?? this.discountDataGaps,    
     avgOrderValue: avgOrderValue ?? this.avgOrderValue,
     revenueByPayment: revenueByPayment ?? this.revenueByPayment,
     topProducts: topProducts ?? this.topProducts,

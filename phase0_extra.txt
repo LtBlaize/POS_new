@@ -1,0 +1,107 @@
+﻿EXTRA GREP  2026-11-19T01:04:05
+lib\core\models\cart_item.dart:26: final String kitchenStatus;
+lib\core\models\cart_item.dart:42: this.round = 1,
+lib\core\models\cart_item.dart:43: this.kitchenStatus = 'pending',
+lib\core\models\cart_item.dart:71: String kitchenStatus = 'served',
+lib\core\models\cart_item.dart:88: kitchenStatus: kitchenStatus,
+lib\core\models\cart_item.dart:110: CartItem withKitchenStatus(String s) => CartItem(
+lib\core\models\cart_item.dart:121: kitchenStatus: s,
+lib\core\models\cart_item.dart:143: kitchenStatus: kitchenStatus,
+lib\core\models\cart_item.dart:159: kitchenStatus: kitchenStatus,
+lib\core\models\cart_item.dart:226: round: header.round,
+lib\core\models\cart_item.dart:228: kitchenStatus: header.kitchenStatus,
+lib\core\models\cart_item.dart:322: final c = a.value.round.compareTo(b.value.round);
+lib\core\models\cart_item.dart:346: round: o.round,
+lib\core\models\order.dart:25: OrderStatus.pending => 'pending',
+lib\core\models\order.dart:184: status: OrderStatusX.fromString(map['status'] as String? ?? 'pending'),
+lib\core\models\order.dart:213: if (s.isEmpty) return 'pending';
+lib\core\models\order.dart:216: if (open.any((x) => x == 'pending')) return 'pending';
+lib\core\models\samgyup.dart:26: int pesosToCents(double pesos) => (pesos * 100).round();
+lib\core\models\shift_report.dart:67: final diff = (s.overShort * 100).round() / 100; // kill float noise
+lib\core\providers\lan_orders_notifier.dart:134: (i.round == round && i.kitchenStatus != 'served')
+lib\core\providers\lan_orders_notifier.dart:135: ? i.withKitchenStatus(next)
+lib\core\providers\lan_orders_notifier.dart:141: deriveOrderStatus(items.map((i) => i.kitchenStatus)),
+lib\core\providers\lan_orders_notifier.dart:183: kitchenStatus: (map['kitchen_status'] as String?) ?? 'pending',
+lib\core\providers\order_provider.dart:54: kitchenStatus: row['kitchen_status'] as String? ?? 'served',
+lib\core\providers\order_provider.dart:73: kitchenStatus: row['kitchen_status'] as String? ?? 'pending',
+lib\core\providers\order_provider.dart:96: kitchenStatus: row['kitchen_status'] as String? ?? 'pending',
+lib\core\providers\order_provider.dart:336: const AppendResult({required this.round, required this.queued});
+lib\core\providers\order_provider.dart:456: 'status': 'pending',
+lib\core\providers\order_provider.dart:573: 'status': 'pending',
+lib\core\providers\order_provider.dart:1470: order.items.every((i) => i.kitchenStatus == 'served')) {
+lib\core\providers\order_provider.dart:1647: 'kitchen_status': item.hasKitchenWork ? 'pending' : 'served',
+lib\core\services\checkout_service.dart:126: if (((applied - subtotal) * 100).round().abs() > 1) {
+lib\core\services\checkout_service.dart:428: await _createKitchenTicket(orderId, businessId, res.round);
+lib\core\services\checkout_service.dart:433: round: res.round,
+lib\core\services\checkout_service.dart:702: this.round,
+lib\core\services\kitchen_alert_service.dart:342: rounds.putIfAbsent(i.round, () => []).add(i);
+lib\core\services\kitchen_alert_service.dart:353: final pending = e.value.any((i) => i.kitchenStatus == 'pending');
+lib\core\services\lan_server_service.dart:235: 'round': i.round,
+lib\core\services\lan_server_service.dart:236: 'kitchen_status': i.kitchenStatus,
+lib\core\services\lan_server_service.dart:339: const valid = {'pending', 'preparing', 'ready', 'served'};
+lib\core\services\lan_status_queue.dart:44: this.round,
+lib\core\services\lan_status_queue.dart:103: .where((p) => p.orderId == orderId && p.round == round)
+lib\core\services\lan_status_queue.dart:200: round: patch.round,
+lib\core\services\local_db_service.dart:69: "SELECT DISTINCT record_id FROM sync_queue WHERE status = 'pending'",
+lib\core\services\local_db_service.dart:210: 'status': 'pending',
+lib\core\services\local_db_service.dart:263: "ALTER TABLE order_items ADD COLUMN kitchen_status TEXT NOT NULL DEFAULT 'pending'",
+lib\core\services\local_db_service.dart:386: status TEXT NOT NULL DEFAULT 'pending',
+lib\core\services\local_db_service.dart:447: status TEXT NOT NULL DEFAULT 'pending'
+lib\core\services\local_db_service.dart:879: "ALTER TABLE sync_queue ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'",
+lib\core\services\local_db_service.dart:1044: kitchen_status TEXT NOT NULL DEFAULT 'pending',
+lib\core\services\local_db_service.dart:1537: (i.kitchenStatus == 'pending' && !i.hasKitchenWork)
+lib\core\services\local_db_service.dart:1539: : i.kitchenStatus;
+lib\core\services\local_db_service.dart:1564: 'round': item.round,
+lib\core\services\local_db_service.dart:1587: 'round': item.round,
+lib\core\services\local_db_service.dart:1608: 'round': item.round,
+lib\core\services\local_db_service.dart:1677: THEN 'pending' ELSE status END
+lib\core\services\local_db_service.dart:1724: "SELECT DISTINCT record_id FROM sync_queue WHERE status = 'pending'",
+lib\core\services\local_db_service.dart:1920: where: "business_id = ? AND status IN ('pending','preparing','ready')",
+lib\core\services\local_db_service.dart:2024: kitchenStatus: (r['kitchen_status'] as String?) ?? 'served',
+lib\core\services\local_db_service.dart:2043: kitchenStatus: (r['kitchen_status'] as String?) ?? 'pending',
+lib\core\services\local_db_service.dart:2076: kitchenStatus: (r['kitchen_status'] as String?) ?? 'pending',
+lib\core\services\local_db_service.dart:2418: 'status': 'pending',
+lib\core\services\local_db_service.dart:2428: where: "status = 'pending'",
+lib\core\services\local_db_service.dart:2446: /// Moves an entry from 'pending' to 'failed' instead of deleting it —
+lib\core\services\local_db_service.dart:2475: {'status': 'pending', 'retries': 0},
+lib\core\services\local_db_service.dart:2555: WHERE status IN ('pending','failed')
+lib\core\services\local_db_service.dart:2566: "SELECT COUNT(*) as c FROM sync_queue WHERE status = 'pending'",
+lib\core\services\samgyup_repository.dart:406: "WHERE status IN ('pending','failed')",
+lib\core\services\samgyup_service.dart:96: const RefillResult({required this.round, required this.pendingSync});
+lib\core\services\samgyup_service.dart:583: return RefillResult(round: res.round ?? 0, pendingSync: res.pendingSync);
+lib\core\services\shift_service.dart:57: "SELECT 1 FROM sync_queue WHERE record_id = ? AND operation = 'upsert_shift' AND status = 'pending' LIMIT 1",
+lib\core\services\shift_service.dart:74: WHERE operation = 'upsert_shift' AND status = 'pending')
+lib\core\services\sync_queue_service.dart:351: 'pending',
+lib\core\services\sync_queue_service.dart:743: if (reopen) 'status': 'pending',
+lib\core\utils\money.dart:13: factory Money.fromPesos(double pesos) => Money((pesos * 100).round());
+lib\features\admin\businesses\admin_businesses_providers.dart:347: status: r['status'] as String? ?? 'pending',
+lib\features\admin\dashboard\admin_dashboard_providers.dart:276: status: r['status'] as String? ?? 'pending',
+lib\features\admin\payments\admin_payments_providers.dart:119: status: r['status'] as String? ?? 'pending',
+lib\features\admin\payments\admin_payments_screen.dart:115: items: const ['pending', 'completed', 'failed', 'refunded'],
+lib\features\admin\widgets\admin_colors.dart:49: 'trial' || 'pending' => (infoBg, info),
+lib\features\auth\register_screen.dart:75: ref.read(pendingUserIdProvider.notifier).state = 'pending';
+lib\features\inventory\widgets\inventory_filter.dart:361: divisions: ((_priceMax - _priceMin) / 10).round().clamp(
+lib\features\kitchen\kitchen_screen.dart:86: .inFilter('status', ['pending', 'preparing', 'ready'])
+lib\features\kitchen\kitchen_screen.dart:128: (i.round == round && i.kitchenStatus != 'served')
+lib\features\kitchen\kitchen_screen.dart:129: ? i.withKitchenStatus(next)
+lib\features\kitchen\kitchen_screen.dart:135: deriveOrderStatus(items.map((i) => i.kitchenStatus)),
+lib\features\kitchen\kitchen_screen.dart:177: kitchenStatus: map['kitchen_status'] as String? ?? 'pending',
+lib\features\kitchen\kitchen_screen.dart:202: kitchenStatus: map['kitchen_status'] as String? ?? 'pending',
+lib\features\kitchen\kitchen_screen.dart:430: deriveOrderStatus(o.items.map((i) => i.kitchenStatus)),
+lib\features\kitchen\kitchen_screen.dart:471: label: 'Pending',
+lib\features\kitchen\kitchen_screen.dart:504: title: 'Pending',
+lib\features\kitchen\kitchen_screen.dart:947: rounds.putIfAbsent(i.round, () => []).add(i);
+lib\features\kitchen\kitchen_screen.dart:1029: final status = lines.first.kitchenStatus;
+lib\features\kitchen\kitchen_screen.dart:1032: 'pending' => ('Start Preparing', AppColors.warning, 'preparing'),
+lib\features\kitchen\kitchen_screen.dart:1038: 'pending' => 'NEW',
+lib\features\orders\widgets\void_item_dialog.dart:178: round: widget.item.round,            // add
+lib\features\pos\dialogs\checkout_dialog.dart:101: int _cents(double v) => (v * 100).round();
+lib\features\pos\dialogs\checkout_dialog.dart:262: return (_tendered * 100).round() >= (subtotal * 100).round();
+lib\features\pos\widgets\cart_panel.dart:823: ? 'Saved offline — Round ${result.round} will sync when you\'re back online'
+lib\features\pos\widgets\cart_panel.dart:824: : 'Added Round ${result.round} to ${tab.label} · Order #${tab.displayNumber}',
+lib\features\reports\widgets\daily_tab.dart:545: flex: (ratio * 100).round(),
+lib\features\reports\report_excel_service.dart:656: hoursWorked: regularHours.round(),
+lib\features\settings\widgets\kitchen_sound_section.dart:147: label: '${(s.volume * 100).round()}%',
+lib\features\settings\widgets\kitchen_sound_section.dart:154: '${(s.volume * 100).round()}%',
+lib\shared\widgets\app_colors.dart:31: 'pending' => warning,
+lib\shared\widgets\marquee_text.dart:56: milliseconds: (maxExtent / widget.velocity * 1000).round(),

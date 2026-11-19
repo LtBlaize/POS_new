@@ -1,0 +1,156 @@
+﻿10: class TableSettingsSection extends ConsumerStatefulWidget {
+14: ConsumerState<TableSettingsSection> createState() =>
+18: class _TableSettingsSectionState extends ConsumerState<TableSettingsSection> {
+29: bool _canHideTables(StaffRole? role) =>
+277: class _TableChip extends ConsumerWidget {
+313: _canHideTables(ref.read(activeStaffProvider)?.role)) ...[
+317: if (!_canHideTables(ref.read(activeStaffProvider)?.role)) {
+
+===== lib\features\settings\widgets\table_settings_section.dart (230-380) =====
+230:                                     ),
+231:                                   ],
+232:                                 ),
+233:                               ),
+234:                               const Expanded(
+235:                                 child: FloorPlanView(editMode: true),
+236:                               ),
+237:                             ],
+238:                           ),
+239:                         ),
+240:                       ),
+241:                 ),
+242:             icon: const Icon(Icons.edit_location_outlined, size: 16),
+243:             label: const Text('Edit Floor Plan'),
+244:             style: OutlinedButton.styleFrom(
+245:               foregroundColor: AppColors.primary,
+246:               side: BorderSide(color: AppColors.primary.withValues(alpha: 0.4)),
+247:               shape: RoundedRectangleBorder(
+248:                 borderRadius: BorderRadius.circular(8),
+249:               ),
+250:             ),
+251:           ),
+252: 
+253:         const SizedBox(height: 12),
+254: 
+255:         // Table chips
+256:         if (tableState.isLoading)
+257:           const Center(child: CircularProgressIndicator())
+258:         else if (tables.isEmpty)
+259:           Padding(
+260:             padding: const EdgeInsets.symmetric(vertical: 8),
+261:             child: Text(
+262:               'No tables yet.',
+263:               style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+264:             ),
+265:           )
+266:         else
+267:           Wrap(
+268:             spacing: 8,
+269:             runSpacing: 8,
+270:             children: tables.map((t) => _TableChip(table: t)).toList(),
+271:           ),
+272:       ],
+273:     );
+274:   }
+275: }
+276: 
+277: class _TableChip extends ConsumerWidget {
+278:   final TableEntry table;
+279:   const _TableChip({required this.table});
+280: 
+281:   @override
+282:   Widget build(BuildContext context, WidgetRef ref) {
+283:     final isOccupied = table.status == TableStatus.occupied;
+284: 
+285:     return Container(
+286:       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+287:       decoration: BoxDecoration(
+288:         color:
+289:             isOccupied
+290:                 ? AppColors.danger.withValues(alpha: 0.08)
+291:                 : AppColors.surface,
+292:         borderRadius: BorderRadius.circular(8),
+293:         border: Border.all(
+294:           color:
+295:               isOccupied
+296:                   ? AppColors.danger.withValues(alpha: 0.3)
+297:                   : AppColors.divider,
+298:         ),
+299:       ),
+300:       child: Row(
+301:         mainAxisSize: MainAxisSize.min,
+302:         children: [
+303:           Text(
+304:             table.name,
+305:             style: TextStyle(
+306:               fontSize: 12,
+307:               fontWeight: FontWeight.w700,
+308:               color: isOccupied ? AppColors.danger : AppColors.textPrimary,
+309:             ),
+310:           ),
+311:           if (!isOccupied &&
+312:               table.uuid != null &&
+313:               _canHideTables(ref.read(activeStaffProvider)?.role)) ...[
+314:             const SizedBox(width: 6),
+315:             GestureDetector(
+316:               onTap: () async {
+317:                 if (!_canHideTables(ref.read(activeStaffProvider)?.role)) {
+318:                   ScaffoldMessenger.of(context).showSnackBar(
+319:                     const SnackBar(
+320:                       content: Text(
+321:                         'Only an owner or manager can hide tables.',
+322:                       ),
+323:                     ),
+324:                   );
+325:                   return;
+326:                 }
+327:                 final confirm = await showDialog<bool>(
+328:                   context: context,
+329:                   builder:
+330:                       (_) => AlertDialog(
+331:                         title: const Text('Hide table?'),
+332:                         content: Text(
+333:                           '"${table.name}" will be hidden from the table '
+334:                           'list. Past orders are not affected.',
+335:                         ),
+336:                         actions: [
+337:                           TextButton(
+338:                             onPressed: () => Navigator.pop(context, false),
+339:                             child: const Text('Cancel'),
+340:                           ),
+341:                           TextButton(
+342:                             onPressed: () => Navigator.pop(context, true),
+343:                             child: const Text(
+344:                               'Hide',
+345:                               style: TextStyle(color: AppColors.danger),
+346:                             ),
+347:                           ),
+348:                         ],
+349:                       ),
+350:                 );
+351:                 if (confirm == true && table.uuid != null) {
+352:                   final error = await ref
+353:                       .read(tableProvider.notifier)
+354:                       .deleteTable(table.uuid!);
+355:                   if (error != null && mounted) {
+356:                     ScaffoldMessenger.of(context).showSnackBar(
+357:                       SnackBar(
+358:                         content: Text(error),
+359:                         backgroundColor: AppColors.danger,
+360:                       ),
+361:                     );
+362:                   }
+363:                 }
+364:               },
+365:               child: const Icon(
+366:                 Icons.close,
+367:                 size: 13,
+368:                 color: AppColors.textSecondary,
+369:               ),
+370:             ),
+371:           ],
+372:         ],
+373:       ),
+374:     );
+375:   }
+376: }

@@ -57,7 +57,7 @@ List<Widget> _receiptItemRows(dynamic item) {
               ),
             ),
             Text(
-              '₱${item.total.toStringAsFixed(2)}',
+              '₱${(item.discountAmount > 0 ? item.rawTotal : item.total).toStringAsFixed(2)}',
               style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
@@ -67,6 +67,32 @@ List<Widget> _receiptItemRows(dynamic item) {
           ],
         ),
       ),
+      if (item.discountAmount > 0)
+        Padding(
+          padding: const EdgeInsets.only(left: 34, bottom: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  item.discountType.name == 'percentage'
+                      ? 'Discount ${item.discountAmount.toStringAsFixed(0)}%'
+                      : 'Discount',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+              Text(
+                '-₱${item.discountValue.toStringAsFixed(2)}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
     ];
   }
 

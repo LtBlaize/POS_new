@@ -5,6 +5,7 @@ import 'kitchen_settings_section.dart';
 import '../../../core/models/business.dart';
 import '../../../shared/widgets/app_colors.dart';
 import '../../../core/services/audit_service.dart';
+import '../../pos/widgets/checkout/checkout_theme.dart';
 
 class GeneralSettingsSection extends ConsumerStatefulWidget {
   final Business business;
@@ -178,6 +179,25 @@ class _GeneralSettingsSectionState
           const SizedBox(height: 16),
         ],
 
+        // ── Checkout theme ───────────────────────────────────────────────
+                _SettingGroup(
+          title: 'Checkout',
+          icon: Icons.visibility_outlined,
+          children: [
+            ValueListenableBuilder<bool>(
+              valueListenable: CheckoutTheme.lightMode,
+              builder: (_, isLight, _) => SwitchListTile(
+                title: const Text('Light checkout (high contrast)'),
+                subtitle: const Text(
+                  'Black text on white, easier for low vision. Off = dark checkout.',
+                ),
+                value: isLight,
+                onChanged: CheckoutTheme.setLight,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
         // ── Save button ──────────────────────────────────────────────────
         SizedBox(
           width: double.infinity,

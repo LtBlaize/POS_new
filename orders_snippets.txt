@@ -1,0 +1,582 @@
+﻿
+===== lib\features\orders\orders_screen.dart (40-330) =====
+40:   int get _tabCount => _restaurant ? 4 : 3;
+41: 
+42:   @override
+43:   void initState() {
+44:     super.initState();
+45:     _tabs = TabController(length: _tabCount, vsync: this);
+46:   }
+47: 
+48:   @override
+49:   void didUpdateWidget(covariant OrdersScreen old) {
+50:     super.didUpdateWidget(old);
+51:     if (_tabs.length != _tabCount) {
+52:       _tabs.dispose();
+53:       _tabs = TabController(length: _tabCount, vsync: this);
+54:     }
+55:   }
+56: 
+57:   @override
+58:   void dispose() {
+59:     _tabs.dispose();
+60:     super.dispose();
+61:   }
+62: 
+63:   @override
+64:   Widget build(BuildContext context) {
+65:     // Today and "All" use the live stream; any other date is fetched.
+66:     final AsyncValue<List<Order>> ordersAsync =
+67:         (!_allDates && _pickedDate != null)
+68:             ? ref.watch(ordersForDayProvider(_pickedDate!))
+69:             : ref.watch(ordersStreamProvider);
+70:     final isNarrow = MediaQuery.sizeOf(context).width < 600;
+71: 
+72:     return Scaffold(
+73:       backgroundColor: AppColors.surface,
+74:       appBar: AppBar(
+75:         title: const Text('Orders'),
+76:         backgroundColor: Colors.black87,
+77:         foregroundColor: Colors.white,
+78:         titleTextStyle: TextStyle(
+79:           fontSize: isNarrow ? 16 : 20,
+80:           fontWeight: FontWeight.w700,
+81:           color: Colors.white,
+82:         ),
+83:         bottom: TabBar(
+84:           controller: _tabs,
+85:           indicatorColor: Colors.white,
+86:           labelColor: Colors.white,
+87:           unselectedLabelColor: Colors.white54,
+88:           labelStyle: TextStyle(
+89:             fontSize: isNarrow ? 12 : 14,
+90:             fontWeight: FontWeight.w600,
+91:           ),
+92:           tabs: [
+93:             const Tab(text: 'All'),
+94:             if (_restaurant) const Tab(text: 'Open Tickets'),
+95:             const Tab(text: 'Active'),
+96:             const Tab(text: 'Completed'),
+97:           ],
+98:         ),
+99:       ),
+100:       body: Column(children: [
+101:         _buildDateBar(),
+102:         Expanded(child: ordersAsync.when(
+103:         skipLoadingOnReload: true,
+104:         loading: () => const Center(child: CircularProgressIndicator()),
+105:         error: (e, _) {
+106:           final businessId = ref.read(activeBusinessIdProvider);
+107:           if (businessId != null) {
+108:             return FutureBuilder<List<Order>>(
+109:               future: ref.read(localDbServiceProvider).getOrders(businessId),
+110:               builder: (context, snap) {
+111:                 final cached = snap.data ?? [];
+112:                 if (cached.isNotEmpty) return _buildTabViews(cached);
+113:                 return Center(
+114:                   child: Column(
+115:                     mainAxisSize: MainAxisSize.min,
+116:                     children: [
+117:                       const Icon(
+118:                         Icons.cloud_off_outlined,
+119:                         size: 48,
+120:                         color: Colors.grey,
+121:                       ),
+122:                       const SizedBox(height: 12),
+123:                       Text(
+124:                         'Error: $e',
+125:                         style: const TextStyle(
+126:                           color: Colors.grey,
+127:                           fontSize: 12,
+128:                         ),
+129:                         textAlign: TextAlign.center,
+130:                       ),
+131:                       const SizedBox(height: 16),
+132:                       ElevatedButton.icon(
+133:                         onPressed: () => ref.invalidate(ordersStreamProvider),
+134:                         icon: const Icon(Icons.refresh),
+135:                         label: const Text('Retry'),
+136:                       ),
+137:                     ],
+138:                   ),
+139:                 );
+140:               },
+141:             );
+142:           }
+143:           return Center(
+144:             child: Column(
+145:               mainAxisSize: MainAxisSize.min,
+146:               children: [
+147:                 const Icon(
+148:                   Icons.cloud_off_outlined,
+149:                   size: 48,
+150:                   color: Colors.grey,
+151:                 ),
+152:                 const SizedBox(height: 12),
+153:                 const Text(
+154:                   'Offline â€” no cached orders yet',
+155:                   style: TextStyle(color: Colors.grey),
+156:                 ),
+157:                 const SizedBox(height: 16),
+158:                 ElevatedButton.icon(
+159:                   onPressed: () => ref.invalidate(ordersStreamProvider),
+160:                   icon: const Icon(Icons.refresh),
+161:                   label: const Text('Retry'),
+162:                 ),
+163:               ],
+164:             ),
+165:           );
+166:         },
+167:         data: (orders) => _buildTabViews(orders),
+168:         )),
+169:       ]),
+170:     );
+171:   }
+172: 
+173:   DateTime get _day {
+174:     final n = DateTime.now();
+175:     return _pickedDate ?? DateTime(n.year, n.month, n.day);
+176:   }
+177: 
+178:   String _fmtDate(DateTime d) => '${d.day}/${d.month}/${d.year}';
+179: 
+180:   Future<void> _pickDate() async {
+181:     final now = DateTime.now();
+182:     final d = await showDatePicker(
+183:       context: context,
+184:       initialDate: _pickedDate ?? now,
+185:       firstDate: DateTime(now.year - 2),
+186:       lastDate: now,
+187:     );
+188:     if (d == null || !mounted) return;
+189:     final day = DateTime(d.year, d.month, d.day);
+190:     final today = DateTime(now.year, now.month, now.day);
+191:     setState(() {
+192:       _allDates = false;
+193:       _pickedDate = day == today ? null : day;
+194:     });
+195:   }
+196: 
+197:   Widget _buildDateBar() {
+198:     return Container(
+199:       width: double.infinity,
+200:       color: Colors.white,
+201:       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+202:       child: Wrap(
+203:         spacing: 8,
+204:         runSpacing: 4,
+205:         crossAxisAlignment: WrapCrossAlignment.center,
+206:         children: [
+207:           ChoiceChip(
+208:             label: const Text('Today'),
+209:             selected: !_allDates && _pickedDate == null,
+210:             onSelected: (_) => setState(() {
+211:               _allDates = false;
+212:               _pickedDate = null;
+213:             }),
+214:           ),
+215:           ChoiceChip(
+216:             avatar: const Icon(Icons.calendar_today, size: 14),
+217:             label: Text(
+218:               (!_allDates && _pickedDate != null)
+219:                   ? _fmtDate(_pickedDate!)
+220:                   : 'Pick date',
+221:             ),
+222:             selected: !_allDates && _pickedDate != null,
+223:             onSelected: (_) => _pickDate(),
+224:           ),
+225:           ChoiceChip(
+226:             label: const Text('All (last 30 days)'),
+227:             selected: _allDates,
+228:             onSelected: (_) => setState(() => _allDates = true),
+229:           ),
+230:         ],
+231:       ),
+232:     );
+233:   }
+234: 
+235:   List<Order> _applyDate(List<Order> all) {
+236:     if (_allDates) return all;
+237:     final d = _day;
+238:     return all.where((o) {
+239:       final t = o.createdAt.toLocal();
+240:       return t.year == d.year && t.month == d.month && t.day == d.day;
+241:     }).toList();
+242:   }
+243: 
+244:   Widget _buildTabViews(List<Order> all) {
+245:     final orders = _applyDate(all);
+246:     final active = _filterActive(orders);
+247:     final completed = _filterCompleted(orders);
+248:     final open = orders.where((o) => o.isOpenTicket).toList();
+249:     final hiddenOpen = all.where((o) => o.isOpenTicket).length - open.length;
+250:     return TabBarView(
+251:       controller: _tabs,
+252:       children: [
+253:         _OrderList(orders: orders, featureManager: widget.featureManager),
+254:         if (_restaurant)
+255:           Column(
+256:             children: [
+257:               if (hiddenOpen > 0)
+258:                 Material(
+259:                   color: const Color(0xFFFEF3C7),
+260:                   child: InkWell(
+261:                     onTap: () => setState(() => _allDates = true),
+262:                     child: Padding(
+263:                       padding: const EdgeInsets.symmetric(
+264:                         horizontal: 14,
+265:                         vertical: 10,
+266:                       ),
+267:                       child: Row(
+268:                         children: [
+269:                           const Icon(Icons.info_outline, size: 16),
+270:                           const SizedBox(width: 8),
+271:                           Expanded(
+272:                             child: Text(
+273:                               '$hiddenOpen open ticket(s) from other dates '
+274:                               'are hidden. Tap to show all dates.',
+275:                               style: const TextStyle(fontSize: 12),
+276:                             ),
+277:                           ),
+278:                         ],
+279:                       ),
+280:                     ),
+281:                   ),
+282:                 ),
+283:               Expanded(
+284:                 child: _OrderList(
+285:                   orders: open,
+286:                   featureManager: widget.featureManager,
+287:                   emptyText: 'No open tickets.',
+288:                 ),
+289:               ),
+290:             ],
+291:           ),
+292:         _OrderList(orders: active, featureManager: widget.featureManager),
+293:         _OrderList(orders: completed, featureManager: widget.featureManager),
+294:       ],
+295:     );
+296:   }
+297: 
+298:   List<Order> _filterActive(List<Order> orders) =>
+299:       orders
+300:           .where(
+301:             (o) =>
+302:                 o.status == OrderStatus.pending ||
+303:                 o.status == OrderStatus.preparing ||
+304:                 o.status == OrderStatus.ready ||
+305:                 (o.status == OrderStatus.completed && o.paidAt == null),
+306:           )
+307:           .toList();
+308: 
+309:   List<Order> _filterCompleted(List<Order> orders) =>
+310:       orders
+311:           .where(
+312:             (o) =>
+313:                 (o.status == OrderStatus.completed && o.paidAt != null) ||
+314:                 o.status == OrderStatus.cancelled,
+315:           )
+316:           .toList();
+317: }
+318: 
+319: // â”€â”€ Order list â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+320: 
+321: class _OrderList extends StatelessWidget {
+322:   final List<Order> orders;
+323:   final FeatureManager featureManager;
+324:   final String emptyText;
+325:   const _OrderList({
+326:     required this.orders,
+327:     required this.featureManager,
+328:     this.emptyText = 'No orders here.',
+329:   });
+330: 
+
+===== lib\core\models\order.dart (95-135) =====
+95:     this.discountAmount = 0,
+96:     this.tipAmount = 0,
+97:     required this.totalAmount,
+98:     this.paymentMethod,
+99:     this.amountTendered,
+100:     this.changeAmount,
+101:     this.referenceNumber,
+102:     this.isSplitPayment = false,
+103:     this.customerName,
+104:     this.notes,
+105:     this.paidAt,
+106:     required this.createdAt,
+107:     this.items = const [],
+108:   });
+109: 
+110:   double get total => totalAmount;
+111: 
+112:   /// Formatted order number for display (e.g. "#0042").
+113:   String get displayNumber => formatOrderNumber(orderNumber);
+114: 
+115:   /// Unpaid and not cancelled = an open ticket.
+116:   bool get isOpenTicket => paidAt == null && status != OrderStatus.cancelled;
+117: 
+118:   Order copyWith({
+119:     String? id,
+120:     String? businessId,
+121:     String? tableId,
+122:     String? cashierId,
+123:     String? shiftId,
+124:     int? orderNumber,
+125:     OrderType? orderType,
+126:     OrderStatus? status,
+127:     double? subtotal,
+128:     double? taxAmount,
+129:     double? discountAmount,
+130:     double? tipAmount,
+131:     double? totalAmount,
+132:     PaymentMethod? paymentMethod,
+133:     double? amountTendered,
+134:     double? changeAmount,
+135:     String? referenceNumber,
+
+===== lib\core\providers\order_provider.dart (130-320) =====
+130:   final itemCache = <String, List<CartItem>>{};
+131: 
+132:   // Watch invalidation signals â€” evict specific orders when voided/updated.
+133:   ref.listen<Set<String>>(_invalidatedOrderIdsProvider, (_, invalidated) {
+134:     if (invalidated.isEmpty) {
+135:       return; // clearing the signal re-fires this listener
+136:     }
+137:     for (final id in invalidated) {
+138:       itemCache.remove(id);
+139:     }
+140:     // Clear the signal after processing
+141:     ref.read(_invalidatedOrderIdsProvider.notifier).state = {};
+142:   });
+143: 
+144:   final cached = await local.getOrders(businessId);
+145:   if (cached.isNotEmpty) yield cached;
+146: 
+147:   if (!ref.read(isOnlineProvider)) {
+148:     final completer = Completer<void>();
+149:     final sub = ref.listen<bool>(isOnlineProvider, (_, next) {
+150:       if (next && !completer.isCompleted) completer.complete();
+151:     });
+152:     await completer.future;
+153:     sub.close();
+154: 
+155:     final refreshed = await local.getOrders(businessId);
+156:     yield refreshed;
+157:   }
+158: 
+159:   final client = ref.watch(supabaseClientProvider);
+160: 
+161:   // Limit to last 30 days â€” older orders are in local cache / reports.
+162:   final cutoff =
+163:       DateTime.now()
+164:           .subtract(const Duration(days: 30))
+165:           .toUtc()
+166:           .toIso8601String();
+167: 
+168:   yield* client
+169:       .from('orders')
+170:       .stream(primaryKey: ['id'])
+171:       .eq('business_id', businessId)
+172:       .order('created_at', ascending: false)
+173:       .asyncMap((rows) async {
+174:         // Filter to last 30 days client-side since .stream() doesn't
+175:         // support .gte() date filters directly.
+176:         final filtered =
+177:             (rows as List)
+178:                 .where(
+179:                   (r) => (r['created_at'] as String).compareTo(cutoff) >= 0,
+180:                 )
+181:                 .toList();
+182:         if (filtered.isEmpty) return <Order>[];
+183: 
+184:         final orderIds = filtered.map((r) => r['id'] as String).toList();
+185: 
+186:         // Only fetch items for orders not already in cache.
+187:         final uncachedIds =
+188:             orderIds.where((id) => !itemCache.containsKey(id)).toList();
+189: 
+190:         if (uncachedIds.isNotEmpty) {
+191:           final allItemRows = await client
+192:               .from('order_items')
+193:               .select(
+194:                 '*, products(id, name, price, track_inventory, stock_quantity, business_id, is_available, is_active, send_to_kitchen), product_variants(id, product_id, name, price_delta, cost_price, stock_quantity, is_active)',
+195:               )
+196:               .inFilter('order_id', uncachedIds);
+197: 
+198:           final rowsByOrder = <String, List<Map<String, dynamic>>>{};
+199:           for (final item in allItemRows as List) {
+200:             final row = item as Map<String, dynamic>;
+201:             rowsByOrder
+202:                 .putIfAbsent(row['order_id'] as String, () => [])
+203:                 .add(row);
+204:           }
+205: 
+206:           for (final entry in rowsByOrder.entries) {
+207:             itemCache[entry.key] = _rowsToCartItems(entry.value);
+208:           }
+209:         }
+210: 
+211:         // Evict orders no longer in the stream window to prevent unbounded growth.
+212:         itemCache.removeWhere((id, _) => !orderIds.contains(id));
+213: 
+214:         final orders =
+215:             filtered.map((row) {
+216:               final orderId = row['id'] as String;
+217:               return Order.fromMap(row, items: itemCache[orderId] ?? []);
+218:             }).toList();
+219: 
+220:         await local.upsertOrders(orders);
+221: 
+222:         // Orders with queued changes show their local copy until they sync.
+223:         final pendingIds = await local.getOrderIdsWithPendingQueue();
+224:         final unsyncedIds = await local.getUnsyncedOrderIds();
+225:         if (pendingIds.isEmpty && unsyncedIds.isEmpty) return orders;
+226:         final localAll = await local.getOrders(businessId);
+227:         final localById = {for (final o in localAll) o.id: o};
+228:         final remoteIds = orders.map((o) => o.id).toSet();
+229:         final merged = [
+230:           for (final o in orders)
+231:             pendingIds.contains(o.id) ? (localById[o.id] ?? o) : o,
+232:         ];
+233:         final localOnly = localAll.where(
+234:           (o) => unsyncedIds.contains(o.id) && !remoteIds.contains(o.id),
+235:         );
+236:         return [...localOnly, ...merged];
+237:       });
+238: });
+239: 
+240: // â”€â”€ Filtered views â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+241: 
+242: final pendingOrdersProvider = Provider<List<Order>>((ref) {
+243:   final orders = ref.watch(ordersStreamProvider).asData?.value ?? [];
+244:   return orders
+245:       .where(
+246:         (o) =>
+247:             o.status == OrderStatus.pending ||
+248:             o.status == OrderStatus.preparing,
+249:       )
+250:       .toList();
+251: });
+252: 
+253: final completedOrdersProvider = Provider<List<Order>>((ref) {
+254:   final orders = ref.watch(ordersStreamProvider).asData?.value ?? [];
+255:   return orders.where((o) => o.status == OrderStatus.completed).toList();
+256: });
+257: 
+258: // â”€â”€ OrderService â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+259: 
+260: /// Orders created on one calendar day (device local time), for any date.
+261: /// The live stream above only covers the last 30 days.
+262: final ordersForDayProvider = FutureProvider.autoDispose
+263:     .family<List<Order>, DateTime>((ref, day) async {
+264:   final businessId = ref.watch(activeBusinessIdProvider);
+265:   if (businessId == null) return [];
+266:   final from = DateTime(day.year, day.month, day.day);
+267:   final to = from.add(const Duration(days: 1));
+268:   final local = ref.read(localDbServiceProvider);
+269: 
+270:   if (ref.read(isOnlineProvider)) {
+271:     try {
+272:       final client = ref.read(supabaseClientProvider);
+273:       final rows = (await client
+274:               .from('orders')
+275:               .select()
+276:               .eq('business_id', businessId)
+277:               .gte('created_at', from.toUtc().toIso8601String())
+278:               .lt('created_at', to.toUtc().toIso8601String())
+279:               .order('created_at', ascending: false)
+280:               .timeout(const Duration(seconds: 15)) as List)
+281:           .cast<Map<String, dynamic>>();
+282:       final byOrder = <String, List<Map<String, dynamic>>>{};
+283:       if (rows.isNotEmpty) {
+284:         final itemRows = await client
+285:             .from('order_items')
+286:             .select(
+287:               '*, products(id, name, price, track_inventory, stock_quantity, business_id, is_available, is_active, send_to_kitchen), product_variants(id, product_id, name, price_delta, cost_price, stock_quantity, is_active)',
+288:             )
+289:             .inFilter('order_id', rows.map((r) => r['id'] as String).toList());
+290:         for (final r in itemRows as List) {
+291:           final m = r as Map<String, dynamic>;
+292:           byOrder.putIfAbsent(m['order_id'] as String, () => []).add(m);
+293:         }
+294:       }
+295:       return [
+296:         for (final r in rows)
+297:           Order.fromMap(
+298:             r,
+299:             items: _rowsToCartItems(byOrder[r['id'] as String] ?? []),
+300:           ),
+301:       ];
+302:     } catch (e) {
+303:       debugPrint('[Orders] day fetch failed, using local cache: $e');
+304:     }
+305:   }
+306:   return (await local.getOrders(businessId)).where((o) {
+307:     final t = o.createdAt.toLocal();
+308:     return !t.isBefore(from) && t.isBefore(to);
+309:   }).toList();
+310: });
+311: 
+312: final orderServiceProvider = Provider<OrderService>((ref) {
+313:   return OrderService(
+314:     client: ref.watch(supabaseClientProvider),
+315:     local: ref.read(localDbServiceProvider),
+316:     syncQueue: ref.read(syncQueueServiceProvider),
+317:     ref: ref,
+318:   );
+319: });
+320: 
+
+===== lib\core\services\local_db_service.dart (1880-1930) =====
+1880:       whereArgs: [businessId, ...keepIds],
+1881:     );
+1882:   });
+1883: 
+1884:   Future<List<Order>> getOrders(String businessId) async {
+1885:     final d = await db;
+1886:     final orderRows = await d.query(
+1887:       'orders',
+1888:       where: 'business_id = ?',
+1889:       whereArgs: [businessId],
+1890:       orderBy: 'created_at DESC',
+1891:     );
+1892: 
+1893:     return Future.wait(
+1894:       orderRows.map((row) async {
+1895:         final items = await _getOrderItems(d, row['id'] as String);
+1896:         return _orderFromRow(row, items);
+1897:       }),
+1898:     );
+1899:   }
+1900: 
+1901:   Future<List<Order>> getPendingOfflineOrders() async {
+1902:     final d = await db;
+1903:     final rows = await d.query(
+1904:       'orders',
+1905:       where: 'is_offline = 1 AND synced_at IS NULL',
+1906:       orderBy: 'created_at ASC',
+1907:     );
+1908:     return Future.wait(
+1909:       rows.map((row) async {
+1910:         final items = await _getOrderItems(d, row['id'] as String);
+1911:         return _orderFromRow(row, items);
+1912:       }),
+1913:     );
+1914:   }
+1915: 
+1916:   Future<List<Order>> getActiveKitchenOrders(String businessId) async {
+1917:     final d = await db;
+1918:     final rows = await d.query(
+1919:       'orders',
+1920:       where: "business_id = ? AND status IN ('pending','preparing','ready')",
+1921:       whereArgs: [businessId],
+1922:       orderBy: 'created_at ASC',
+1923:     );
+1924:     return Future.wait(
+1925:       rows.map((row) async {
+1926:         final all = await _getOrderItems(d, row['id'] as String);
+1927:         final kitchen =
+1928:             all
+1929:                 .where(
+1930:                   (i) => i.hasKitchenWork,

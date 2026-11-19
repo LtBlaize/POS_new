@@ -24,6 +24,11 @@
 // v20 — void_order_items: product_id nullable, promo_id/promo_group_id
 //        added (mirrors order_items so a promo void can carry a header
 //        row + component rows, same as a promo sale)
+// v21 — is_split_payment on orders; order_payments table
+// v22 — send_to_kitchen column on order_items
+// v23 — order_items rebuilt with nullable product_id
+// v24 - Samgyup tables (superseded by v25)
+// v25 - Samgyup tables rebuilt: centavo money, version, clock events, refills
 
 import 'dart:async';
 import 'dart:convert';
@@ -41,6 +46,7 @@ import '../models/product_variant.dart';
 import '../models/order_payment.dart';
 import '../models/promo.dart';
 import '../models/staff.dart';
+import 'samgyup_local_schema.dart';
 
 // ── Provider ──────────────────────────────────────────────────────────────────
 
@@ -48,7 +54,7 @@ final localDbServiceProvider = Provider<LocalDbService>((ref) {
   return LocalDbService();
 });
 
-const _kDbVersion = 23;
+const _kDbVersion = 25;
 const _kDbName = 'pos_offline.db';
 
 // ── Service ───────────────────────────────────────────────────────────────────
@@ -180,6 +186,31 @@ class LocalDbService {
     });
   });
 
+  /// Serialised write access for repositories outside this file.
+  Future<T> writeGuarded<T>(Future<T> Function(Database db) action) =>
+      _write(action);
+
+  /// Enqueue inside the caller's transaction, so the data row and its sync
+  /// entry commit or roll back together.
+  Future<void> enqueueTxn(
+    DatabaseExecutor ex, {
+    required String operation,
+    required String tableName,
+    required String recordId,
+    required Map<String, dynamic> payload,
+    required String idempotencyKey,
+  }) async {
+    await ex.insert('sync_queue', {
+      'operation': operation,
+      'table_name': tableName,
+      'record_id': recordId,
+      'payload': jsonEncode({...payload, '_idempotency_key': idempotencyKey}),
+      'created_at': DateTime.now().toIso8601String(),
+      'retries': 0,
+      'status': 'pending',
+    });
+  }
+
   Future<Database> get db async {
     _db ??= await _open();
     return _db!;
@@ -235,6 +266,16 @@ class LocalDbService {
     if (!cols.contains('discount_type')) {
       await db.execute(
         "ALTER TABLE order_items ADD COLUMN discount_type TEXT NOT NULL DEFAULT 'fixed'",
+      );
+    }
+        if (!cols.contains('line_kind')) {
+      await db.execute(
+        "ALTER TABLE order_items ADD COLUMN line_kind TEXT NOT NULL DEFAULT 'item'",
+      );
+    }
+    if (!cols.contains('guest_package_id')) {
+      await db.execute(
+        'ALTER TABLE order_items ADD COLUMN guest_package_id TEXT',
       );
     }
   }
@@ -604,6 +645,8 @@ class LocalDbService {
     ''');
 
     await batch.commit(noResult: true);
+    await createSamgyupTables(db);
+    await verifySamgyupSchema(db);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -1024,6 +1067,12 @@ class LocalDbService {
       } catch (e) {
         debugPrint('[LocalDb] v23: order_items migration error ($e)');
       }
+    }
+
+    if (oldVersion < 25) {
+      // No try/catch on purpose: sqflite runs onUpgrade in a transaction, so
+      // a throw rolls the upgrade back and opening the DB fails loudly.
+      await migrateSamgyupToV25(db);
     }
   }
 
@@ -1501,7 +1550,9 @@ class LocalDbService {
         await txn.insert('order_items', {
           'id': '${order.id}_${item.product.id}_$i',
           'order_id': order.id,
-          'product_id': item.product.id,
+          'product_id': item.isServiceLine ? null : item.product.id,
+          'line_kind': item.lineKind,
+          'guest_package_id': item.guestPackageId,
           'product_name': item.product.name,
           'unit_price': item.effectivePrice,
           'cost_at_sale': item.costAtSale,
@@ -1599,8 +1650,7 @@ class LocalDbService {
       final count =
           Sqflite.firstIntValue(
             await txn.rawQuery(
-              'SELECT COUNT(*) FROM order_items WHERE order_id = ?',
-              [orderId],
+              'SELECT COALESCE(MAX(rowid), 0) + 1 FROM order_items',
             ),
           ) ??
           0;
@@ -1877,10 +1927,7 @@ class LocalDbService {
         final kitchen =
             all
                 .where(
-                  (i) =>
-                      i.isPromo
-                          ? i.promoComponents!.any((c) => c.sendToKitchen)
-                          : i.product.sendToKitchen,
+                  (i) => i.hasKitchenWork,
                 )
                 .toList();
         return _orderFromRow(row, kitchen);
@@ -1910,17 +1957,30 @@ class LocalDbService {
     return rows.isNotEmpty;
   }
 
-  /// Temporary number for an order made offline: one past the highest real
-  /// number this device knows. The server's official number replaces it on
-  /// sync. The < 1e9 filter ignores old millisecond-style numbers.
+  /// Temporary number for an order made offline: one past the highest number
+  /// used TODAY (device local day), so it restarts at 001 each day. The
+  /// server's official number replaces it on sync. The < 1e9 filter ignores
+  /// old millisecond-style numbers.
   Future<int> nextLocalOrderNumber(String businessId) async {
     final d = await db;
-    final r = await d.rawQuery(
-      'SELECT MAX(order_number) AS m FROM orders '
-      'WHERE business_id = ? AND order_number < 1000000000',
+    final rows = await d.rawQuery(
+      'SELECT order_number, created_at FROM orders '
+      'WHERE business_id = ? AND order_number < 1000000000 '
+      'ORDER BY created_at DESC LIMIT 2000',
       [businessId],
     );
-    return ((r.first['m'] as int?) ?? 0) + 1;
+    final now = DateTime.now();
+    var highest = 0;
+    for (final r in rows) {
+      final t = DateTime.tryParse(r['created_at'] as String? ?? '')?.toLocal();
+      if (t == null) continue;
+      if (t.year != now.year || t.month != now.month || t.day != now.day) {
+        continue;
+      }
+      final n = r['order_number'] as int? ?? 0;
+      if (n > highest) highest = n;
+    }
+    return highest + 1;
   }
 
   /// Offline orders get a temporary local number; once the server assigns
@@ -1960,8 +2020,27 @@ class LocalDbService {
     return CartItem.groupOrderItemRows<Map<String, dynamic>>(
       rows,
       promoGroupId: (r) => r['promo_group_id'] as String?,
-      isHeaderRow: (r) => r['product_id'] == null,
+      isHeaderRow:
+          (r) =>
+              r['product_id'] == null &&
+              ((r['line_kind'] as String?) ?? 'item') == 'item',
       buildItem: (r) {
+        final kind = (r['line_kind'] as String?) ?? 'item';
+        if (kind == 'package' || kind == 'overtime') {
+          return CartItem.service(
+            lineKind: kind,
+            guestPackageId: (r['guest_package_id'] as String?) ?? '',
+            name: r['product_name'] as String,
+            unitPrice: (r['unit_price'] as num).toDouble(),
+            quantity: r['quantity'] as int,
+            round: (r['round'] as int?) ?? 1,
+            kitchenStatus: (r['kitchen_status'] as String?) ?? 'served',
+            discountAmount: (r['discount_amount'] as num?)?.toDouble() ?? 0,
+            discountType: CartItem.discountTypeFromString(
+              r['discount_type'] as String?,
+            ),
+          );
+        }
         if (r['product_id'] == null) {
           return CartItem(
             product: Product.promo(
@@ -2001,6 +2080,8 @@ class LocalDbService {
         return CartItem(
           product: product,
           quantity: r['quantity'] as int,
+          lineKind: kind,
+          guestPackageId: r['guest_package_id'] as String?,
           costAtSale: (r['cost_at_sale'] as num?)?.toDouble() ?? 0,
           notes: r['notes'] as String?,
           selectedVariant: selectedVariant,
@@ -2072,7 +2153,8 @@ class LocalDbService {
     required String reason,
     required String voidedByStaffId,
     required String voidedByStaffName,
-    String? variantId,
+        String? variantId,
+    int round = 1,
   }) => _write((d) async {
     final now = DateTime.now().toIso8601String();
 
@@ -2097,10 +2179,11 @@ class LocalDbService {
             DELETE FROM order_items WHERE id = (
               SELECT id FROM order_items
               WHERE order_id = ? AND product_id = ? AND promo_group_id IS NULL
+                AND round = ? AND quantity = ?
                 AND ${variantId != null ? 'variant_id = ?' : 'variant_id IS NULL'}
               LIMIT 1)
           ''',
-        [orderId, productId, if (variantId != null) variantId],
+        [orderId, productId, round, quantity, if (variantId != null) variantId],
       );
 
       final remaining = await txn.query(
@@ -2502,6 +2585,15 @@ class LocalDbService {
     final d = await db;
     final cutoff =
         DateTime.now().subtract(const Duration(days: 30)).toIso8601String();
+
+    await pruneSamgyupStale(
+      d,
+      businessId,
+      DateTime.now()
+          .subtract(const Duration(days: 30))
+          .toUtc()
+          .toIso8601String(),
+    );
 
     await d.rawDelete(
       '''

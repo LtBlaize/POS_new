@@ -51,7 +51,7 @@ class OrderSummaryCard extends StatelessWidget {
                             child: Center(
                               child: Text(
                                 '${item.quantity}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w800,
                                   color: CheckoutTheme.mint,
@@ -67,7 +67,7 @@ class OrderSummaryCard extends StatelessWidget {
                               children: [
                                 Text(
                                   item.product.name,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 13,
                                     color: CheckoutTheme.textHigh,
                                   ),
@@ -77,7 +77,7 @@ class OrderSummaryCard extends StatelessWidget {
                                     item.discountType == DiscountType.percentage
                                         ? '-${item.discountAmount.toStringAsFixed(0)}%'
                                         : '-₱${item.discountValue.toStringAsFixed(2)}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 10,
                                       color: CheckoutTheme.rose,
                                       fontWeight: FontWeight.w600,
@@ -92,7 +92,7 @@ class OrderSummaryCard extends StatelessWidget {
                               if (item.discountAmount > 0)
                                 Text(
                                   '₱${item.rawTotal.toStringAsFixed(2)}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 10,
                                     color: CheckoutTheme.textLow,
                                     decoration: TextDecoration.lineThrough,
@@ -100,7 +100,7 @@ class OrderSummaryCard extends StatelessWidget {
                                 ),
                               Text(
                                 '₱${item.total.toStringAsFixed(2)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                   color: CheckoutTheme.textHigh,
@@ -127,7 +127,7 @@ class OrderSummaryCard extends StatelessWidget {
                 if (tipAmount > 0) ...[
                   Row(
                     children: [
-                      const Text(
+                      Text(
                         'Tip',
                         style: TextStyle(
                           color: CheckoutTheme.mint,
@@ -138,7 +138,7 @@ class OrderSummaryCard extends StatelessWidget {
                       const Spacer(),
                       Text(
                         '+₱${tipAmount.toStringAsFixed(2)}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: CheckoutTheme.mint,
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -153,7 +153,7 @@ class OrderSummaryCard extends StatelessWidget {
                     children: [
                       Text(
                         orderDiscountLabel ?? 'Order Discount',
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: CheckoutTheme.rose,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -162,7 +162,7 @@ class OrderSummaryCard extends StatelessWidget {
                       const Spacer(),
                       Text(
                         '-₱${orderDiscountValue.toStringAsFixed(2)}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: CheckoutTheme.rose,
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -174,7 +174,7 @@ class OrderSummaryCard extends StatelessWidget {
                 ],
                 Row(
                   children: [
-                    const Text(
+                    Text(
                       'Total',
                       style: TextStyle(
                         color: CheckoutTheme.textMid,
@@ -185,7 +185,7 @@ class OrderSummaryCard extends StatelessWidget {
                     const Spacer(),
                     Text(
                       '₱${subtotal.toStringAsFixed(2)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: CheckoutTheme.mint,
                         fontSize: 20,
                         fontWeight: FontWeight.w800,

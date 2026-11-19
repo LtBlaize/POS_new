@@ -109,6 +109,9 @@ class Order {
 
   double get total => totalAmount;
 
+  /// Formatted order number for display (e.g. "#0042").
+  String get displayNumber => formatOrderNumber(orderNumber);
+
   /// Unpaid and not cancelled = an open ticket.
   bool get isOpenTicket => paidAt == null && status != OrderStatus.cancelled;
 
@@ -214,3 +217,5 @@ String deriveOrderStatus(Iterable<String> statuses) {
   if (open.any((x) => x == 'preparing')) return 'preparing';
   return 'ready';
 }
+String formatOrderNumber(int n) =>
+    n >= 1000000000 ? '$n' : n.toString().padLeft(3, '0');

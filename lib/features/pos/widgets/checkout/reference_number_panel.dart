@@ -150,7 +150,7 @@ class ReferenceNumberPanel extends StatelessWidget {
             ),
             decoration: InputDecoration(
               hintText: hint,
-              hintStyle: const TextStyle(
+              hintStyle: TextStyle(
                 color: CheckoutTheme.textLow,
                 fontSize: 15,
                 fontWeight: FontWeight.w400,
@@ -172,7 +172,7 @@ class ReferenceNumberPanel extends StatelessWidget {
                   hasValue
                       ? GestureDetector(
                         onTap: controller.clear,
-                        child: const Padding(
+                        child:  Padding(
                           padding: EdgeInsets.only(right: 12),
                           child: Icon(
                             Icons.close,
@@ -213,7 +213,7 @@ class ReferenceNumberPanel extends StatelessWidget {
                       ),
                     ],
                   )
-                  : const Row(
+                  :  Row(
                     key: ValueKey('hint'),
                     children: [
                       Icon(
@@ -246,7 +246,7 @@ class _SectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text.toUpperCase(),
-      style: const TextStyle(
+      style: TextStyle(
         color: CheckoutTheme.textLow,
         fontSize: 10,
         fontWeight: FontWeight.w700,

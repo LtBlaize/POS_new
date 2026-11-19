@@ -127,10 +127,16 @@ class EscPosReceipts {
         _line(
           g,
           '${item.quantity}x ${item.product.name}',
-          _money(item.total),
+          _money(item.discountAmount > 0 ? item.rawTotal : item.total),
           bold: item.isPromo,
         ),
       );
+      if (item.discountAmount > 0 && !item.isPromo) {
+        final pct = item.discountType.name == 'percentage'
+            ? ' ${item.discountAmount.toStringAsFixed(0)}%'
+            : '';
+        b.addAll(_line(g, '  Disc$pct', '-${_money(item.discountValue)}'));
+      }
       if (item.isPromo) {
         for (final c in item.promoComponents!) {
           final n =

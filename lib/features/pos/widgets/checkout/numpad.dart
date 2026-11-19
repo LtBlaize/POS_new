@@ -51,7 +51,7 @@ class QuickAmountRow extends StatelessWidget {
                         alignment: Alignment.center,
                         child: Text(
                           '₱${v.toStringAsFixed(0)}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: CheckoutTheme.textHigh,
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -182,14 +182,14 @@ class _NumpadKeyState extends State<NumpadKey>
           alignment: Alignment.center,
           child:
               widget.isBackspace
-                  ? const Icon(
+                  ? Icon(
                     Icons.backspace_outlined,
                     color: CheckoutTheme.rose,
                     size: 18,
                   )
                   : Text(
                     widget.label,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: CheckoutTheme.textHigh,
                       fontSize: 20,
                       fontWeight: FontWeight.w600,

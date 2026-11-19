@@ -20,6 +20,7 @@ import '../../core/providers/app_context_provider.dart';
 import '../pos/pos_screen.dart' show posActiveIndexProvider;
 import '../tables/open_tab_provider.dart';
 import '../../core/services/audit_service.dart';
+import '../../core/services/samgyup_service.dart';
 
 class OrdersScreen extends ConsumerStatefulWidget {
   final FeatureManager featureManager;
@@ -32,6 +33,11 @@ class OrdersScreen extends ConsumerStatefulWidget {
 class _OrdersScreenState extends ConsumerState<OrdersScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabs;
+  bool _allDates = false;
+  DateTime? _pickedDate; // null = today
+
+  DateTime? _openDate; // Open Tickets tab only; null = all dates
+  List<Order>? _openSource; // set in build()
 
   bool get _restaurant => widget.featureManager.isRestaurantMode;
   int get _tabCount => _restaurant ? 4 : 3;
@@ -59,8 +65,20 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
 
   @override
   Widget build(BuildContext context) {
-    final ordersAsync = ref.watch(ordersStreamProvider);
+    // Today and "All" use the live stream; any other date is fetched.
+    final AsyncValue<List<Order>> ordersAsync =
+        (!_allDates && _pickedDate != null)
+            ? ref.watch(ordersForDayProvider(_pickedDate!))
+            : ref.watch(ordersStreamProvider);
     final isNarrow = MediaQuery.sizeOf(context).width < 600;
+
+    // Open Tickets use their own source so a picked date on other tabs
+    // doesn't hide older unpaid tickets.
+    _openSource =
+        (_openDate == null
+                ? ref.watch(ordersStreamProvider)
+                : ref.watch(ordersForDayProvider(_openDate!)))
+            .valueOrNull;
 
     return Scaffold(
       backgroundColor: AppColors.surface,
@@ -90,7 +108,15 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
           ],
         ),
       ),
-      body: ordersAsync.when(
+      body: Column(children: [
+        AnimatedBuilder(
+          animation: _tabs,
+          builder: (_, __) =>
+              (_restaurant && _tabs.index == 1)
+                  ? const SizedBox.shrink()
+                  : _buildDateBar(),
+        ),
+        Expanded(child: ordersAsync.when(
         skipLoadingOnReload: true,
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) {
@@ -156,22 +182,158 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
           );
         },
         data: (orders) => _buildTabViews(orders),
+        )),
+      ]),
+    );
+  }
+
+  DateTime get _day {
+    final n = DateTime.now();
+    return _pickedDate ?? DateTime(n.year, n.month, n.day);
+  }
+
+  String _fmtDate(DateTime d) => '${d.day}/${d.month}/${d.year}';
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _pickedDate ?? now,
+      firstDate: DateTime(now.year - 2),
+      lastDate: now,
+    );
+    if (d == null || !mounted) return;
+    final day = DateTime(d.year, d.month, d.day);
+    final today = DateTime(now.year, now.month, now.day);
+    setState(() {
+      _allDates = false;
+      _pickedDate = day == today ? null : day;
+      
+    });
+  }
+
+  Widget _buildDateBar() {
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ChoiceChip(
+            label: const Text('Today'),
+            selected: !_allDates && _pickedDate == null,
+            onSelected: (_) => setState(() {
+              _allDates = false;
+              _pickedDate = null;
+            }),
+          ),
+          ChoiceChip(
+            avatar: const Icon(Icons.calendar_today, size: 14),
+            label: Text(
+              (!_allDates && _pickedDate != null)
+                  ? _fmtDate(_pickedDate!)
+                  : 'Pick date',
+            ),
+            selected: !_allDates && _pickedDate != null,
+            onSelected: (_) => _pickDate(),
+          ),
+          ChoiceChip(
+            label: const Text('All (last 30 days)'),
+            selected: _allDates,
+            onSelected: (_) => setState(() => _allDates = true),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildTabViews(List<Order> orders) {
+  List<Order> _applyDate(List<Order> all) {
+    if (_allDates) return all;
+    final d = _day;
+    return all.where((o) {
+      final t = o.createdAt.toLocal();
+      return t.year == d.year && t.month == d.month && t.day == d.day;
+    }).toList();
+  }
+
+  Future<void> _pickOpenDate() async {
+    final now = DateTime.now();
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _openDate ?? now,
+      firstDate: DateTime(now.year - 2),
+      lastDate: now,
+    );
+    if (d == null || !mounted) return;
+    setState(() => _openDate = DateTime(d.year, d.month, d.day));
+  }
+
+  Widget _buildOpenFilterBar(int count) {
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ChoiceChip(
+            label: const Text('All open'),
+            selected: _openDate == null,
+            onSelected: (_) => setState(() => _openDate = null),
+          ),
+          ChoiceChip(
+            avatar: const Icon(Icons.calendar_today, size: 14),
+            label: Text(
+              _openDate != null ? _fmtDate(_openDate!) : 'Filter by date',
+            ),
+            selected: _openDate != null,
+            onSelected: (_) => _pickOpenDate(),
+          ),
+          Text(
+            '$count open',
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTabViews(List<Order> all) {
+    final orders = _applyDate(all);
     final active = _filterActive(orders);
     final completed = _filterCompleted(orders);
+
+    // Open tickets: unpaid and not cancelled, any date unless filtered.
+    final open =
+        (_openSource ?? all).where((o) {
+          if (!o.isOpenTicket) return false;
+          final d = _openDate;
+          if (d == null) return true;
+          final t = o.createdAt.toLocal();
+          return t.year == d.year && t.month == d.month && t.day == d.day;
+        }).toList();
+
     return TabBarView(
       controller: _tabs,
       children: [
         _OrderList(orders: orders, featureManager: widget.featureManager),
         if (_restaurant)
-          _OrderList(
-            orders: orders.where((o) => o.isOpenTicket).toList(),
-            featureManager: widget.featureManager,
-            emptyText: 'No open tickets.',
+          Column(
+            children: [
+              _buildOpenFilterBar(open.length),
+              Expanded(
+                child: _OrderList(
+                  orders: open,
+                  featureManager: widget.featureManager,
+                  emptyText: 'No open tickets.',
+                ),
+              ),
+            ],
           ),
         _OrderList(orders: active, featureManager: widget.featureManager),
         _OrderList(orders: completed, featureManager: widget.featureManager),
@@ -311,14 +473,12 @@ class _OrderCard extends ConsumerWidget {
 
   /// Void item is only shown for active (unpaid, non-cancelled) orders.
   bool get _canVoid =>
-      order.paidAt == null &&
-      order.status != OrderStatus.cancelled &&
-      order.status != OrderStatus.completed;
+      order.paidAt == null && order.status != OrderStatus.cancelled;
 
   /// Void entire order — same condition plus order must have items.
   bool get _canVoidOrder =>
       order.status != OrderStatus.cancelled &&
-      order.status != OrderStatus.completed &&
+      (order.status != OrderStatus.completed || order.paidAt == null) &&
       order.items.isNotEmpty;
 
   @override
@@ -383,8 +543,8 @@ class _OrderCard extends ConsumerWidget {
                       children: [
                         Text(
                           order.customerName?.isNotEmpty == true
-                              ? 'Order #${order.orderNumber} · ${order.customerName}'
-                              : 'Order #${order.orderNumber}',
+                              ? 'Order #${order.displayNumber} · ${order.customerName}'
+                              : 'Order #${order.displayNumber}',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: isNarrow ? 13 : 15,
@@ -493,18 +653,22 @@ class _OrderCard extends ConsumerWidget {
                               // unresolved product question (see
                               // orders_screen notes). Void the whole
                               // order instead.
-                              if (canVoid && !item.isPromo) ...[
+                              if (canVoid && !item.isPromo && item.lineKind == 'item') ...[
                                 const SizedBox(width: 6),
                                 _VoidItemButton(
                                   orderId: order.id,
                                   businessId: businessId,
                                   item: item,
+                                  tableId: order.tableId,
+                                  isLastItem: order.items.length == 1,
                                 ),
-                              ] else if (canVoid && item.isPromo) ...[
+                              ] else if (canVoid && (item.isPromo || item.lineKind != 'item')) ...[
                                 const SizedBox(width: 6),
                                 Tooltip(
                                   message:
-                                      'Promo items can\'t be voided individually — use "Void Order" below.',
+                                      item.isPromo
+                                          ? 'Promo items can\'t be voided individually — use "Void Order" below.'
+                                          : 'Samgyup package, overtime and refill lines can\'t be voided individually.',
                                   child: Icon(
                                     Icons.lock_outline,
                                     size: 14,
@@ -667,11 +831,15 @@ class _VoidItemButton extends ConsumerWidget {
   final String orderId;
   final String businessId;
   final CartItem item;
+  final String? tableId;
+  final bool isLastItem;
 
   const _VoidItemButton({
     required this.orderId,
     required this.businessId,
     required this.item,
+    this.tableId,
+    this.isLastItem = false,
   });
 
   @override
@@ -686,6 +854,20 @@ class _VoidItemButton extends ConsumerWidget {
           item: item,
         );
 
+        final tid = tableId;
+        if (result != null && isLastItem && tid != null) {
+          final name = ref.read(tableProvider).tableNameForUuid(tid);
+          final others = (ref.read(ordersStreamProvider).asData?.value ??
+                  const <Order>[])
+              .any((o) =>
+                  o.id != orderId &&
+                  o.tableId == tid &&
+                  o.paidAt == null &&
+                  o.status != OrderStatus.cancelled);
+          if (name != null && !others) {
+            ref.read(tableProvider.notifier).freeTable(name);
+          }
+        }
         if (result != null && context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -771,7 +953,7 @@ class _VoidOrderButtonState extends ConsumerState<_VoidOrderButton> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'This will cancel Order #${widget.order.orderNumber} '
+                  'This will cancel Order #${widget.order.displayNumber} '
                   'and reverse all inventory. This cannot be undone.',
                   style: const TextStyle(fontSize: 13),
                 ),
@@ -832,7 +1014,7 @@ class _VoidOrderButtonState extends ConsumerState<_VoidOrderButton> {
             entityType: 'order',
             entityId: widget.order.id,
             description:
-                'Voided Order #${widget.order.orderNumber} — reason: $reason',
+                'Voided Order #${widget.order.displayNumber} — reason: $reason',
             metadata: {
               'order_id': widget.order.id,
               'order_number': widget.order.orderNumber,
@@ -841,6 +1023,10 @@ class _VoidOrderButtonState extends ConsumerState<_VoidOrderButton> {
               'reason': reason,
             },
           );
+
+      await ref
+          .read(samgyupServiceProvider)
+          .cancelForVoidedOrder(widget.order.id);
 
       // Release the table if nothing else is open on it.
       final tableId = widget.order.tableId;
@@ -863,7 +1049,7 @@ class _VoidOrderButtonState extends ConsumerState<_VoidOrderButton> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Order #${widget.order.orderNumber} voided'),
+            content: Text('Order #${widget.order.displayNumber} voided'),
             backgroundColor: Colors.red.shade600,
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
@@ -1142,7 +1328,7 @@ class _ReceiptPreviewDialog extends StatelessWidget {
                   const SizedBox(height: 8),
 
                   // Order info
-                  _ReceiptLine('Order #', '${order.orderNumber}'),
+                  _ReceiptLine('Order #', order.displayNumber),
                   _ReceiptLine('Date', fmt(issuedAt)),
                   if (order.paymentMethod != null)
                     _ReceiptLine(

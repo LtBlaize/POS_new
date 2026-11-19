@@ -175,6 +175,7 @@ class _VoidItemDialogState extends ConsumerState<_VoidItemDialog> {
                 widget.item.selectedVariant?.stockQuantity ??
                 widget.item.product.stockQuantity,
             variantId: widget.item.selectedVariant?.id,
+            round: widget.item.round,            // add
           );
 
       // Audit log

@@ -197,7 +197,7 @@ final featureConfigProvider = FutureProvider<Map<String, dynamic>?>((
     final row = await client
         .from('business_configs')
         .select(
-          'enable_barcode_scanner, enable_kitchen_display, enable_table_management, low_stock_threshold',
+          'enable_barcode_scanner, enable_kitchen_display, enable_table_management, low_stock_threshold, dining_mode',
         )
         .eq('business_id', businessId)
         .maybeSingle()
@@ -245,6 +245,7 @@ final featureManagerProvider = Provider<FeatureManager>((ref) {
     configBarcodeEnabled: config?['enable_barcode_scanner'] as bool? ?? false,
     configKitchenEnabled: config?['enable_kitchen_display'] as bool? ?? false,
     configTablesEnabled: config?['enable_table_management'] as bool? ?? false,
+    configSamgyupEnabled: config?['dining_mode'] == 'samgyup',
   );
   // Keep the LAN server's terminal cap in sync whenever plan/business changes.
   ref.read(lanServerServiceProvider).maxTerminals = fm.limits.maxTerminals;
@@ -378,9 +379,17 @@ class AuthService {
     required String businessType,
     required String ownerPin,
     String selectedPlan = 'growth',
+    String diningMode = 'standard',
   }) async {
     try {
       debugPrint('=== completeRegistration START ===');
+      if (diningMode != 'standard' && diningMode != 'samgyup') {
+        throw Exception('Invalid dining mode.');
+      }
+      if (diningMode == 'samgyup' &&
+          (businessType != 'restaurant' || selectedPlan == 'starter')) {
+        throw Exception('Samgyup requires a restaurant on Growth or Pro.');
+      }
 
       if (_client.auth.currentSession == null) {
         debugPrint('[Auth] No session at completeRegistration — waiting...');
@@ -461,6 +470,7 @@ class AuthService {
         'enable_barcode_scanner': businessType == 'retail',
         'enable_inventory_alerts': businessType == 'retail',
         'role_permissions': rolePermissions,
+        'dining_mode': diningMode,
       });
 
       debugPrint('=== completeRegistration DONE ===');

@@ -21,6 +21,7 @@ import '../services/sync_queue_service.dart';
 import '../config/access_enforcement_flag.dart';
 import '../providers/shift_provider.dart';
 import '../models/product.dart';
+import 'samgyup_service.dart';
 
 final checkoutServiceProvider = Provider<CheckoutService>((ref) {
   return CheckoutService(ref);
@@ -154,6 +155,11 @@ class CheckoutService {
     Order order;
 
     if (existingOrderId != null) {
+      final samgyupWhy = await _ref
+          .read(samgyupServiceProvider)
+          .paymentBlockReason(existingOrderId);
+      if (samgyupWhy != null) return CheckoutResult.error(samgyupWhy);
+
       order = await service.fetchOrderWithItems(existingOrderId);
       if (order.paidAt != null) {
         return CheckoutResult.error('This order is already paid.');
@@ -181,6 +187,18 @@ class CheckoutService {
       if (stockErr != null) return CheckoutResult.error(stockErr);
 
       // ── Table resolution ────────────────────────────────────────────────
+      if (isRestaurant &&
+          selectedTableName != null &&
+          _ref.read(featureManagerProvider).isSamgyupMode) {
+        final tid = _ref.read(tableProvider).uuidForTable(selectedTableName);
+        if (tid != null) {
+          final why = await _ref
+              .read(samgyupServiceProvider)
+              .newOrderBlockReason(tid);
+          if (why != null) return CheckoutResult.error(why);
+        }
+      }
+
       String? tableUuid;
       if (isRestaurant && selectedTableName != null) {
         tableUuid = await resolveTableUuid(
@@ -294,6 +312,8 @@ class CheckoutService {
       );
     }
 
+    await _ref.read(samgyupServiceProvider).closeAfterPayment(order.id);
+
     if (!hasKitchen || !order.items.any((i) => i.hasKitchenWork)) {
       await service.updateStatus(order.id, OrderStatus.completed);
     }
@@ -378,6 +398,7 @@ class CheckoutService {
     required String orderId,
     required bool hasKitchen,
     required List<CartItem> items,
+    bool clearCart = true,
   }) async {
     final businessId = _ref.read(activeBusinessIdProvider);
     if (businessId == null) {
@@ -407,7 +428,7 @@ class CheckoutService {
         await _createKitchenTicket(orderId, businessId, res.round);
       }
 
-      _ref.read(cartProvider.notifier).clear();
+      if (clearCart) _ref.read(cartProvider.notifier).clear();
       return CheckoutResult.addedToTab(
         round: res.round,
         pendingSync: res.queued,

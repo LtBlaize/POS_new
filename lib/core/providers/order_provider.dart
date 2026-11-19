@@ -37,8 +37,27 @@ List<CartItem> _rowsToCartItems(List<Map<String, dynamic>> rows) {
   return CartItem.groupOrderItemRows<Map<String, dynamic>>(
     rows,
     promoGroupId: (row) => row['promo_group_id'] as String?,
-    isHeaderRow: (row) => row['product_id'] == null,
+    isHeaderRow:
+        (row) =>
+            row['product_id'] == null &&
+            (row['line_kind'] as String? ?? 'item') == 'item',
     buildItem: (row) {
+      final kind = row['line_kind'] as String? ?? 'item';
+      if (kind == 'package' || kind == 'overtime') {
+        return CartItem.service(
+          lineKind: kind,
+          guestPackageId: row['guest_package_id'] as String? ?? '',
+          name: row['product_name'] as String,
+          unitPrice: (row['unit_price'] as num).toDouble(),
+          quantity: row['quantity'] as int,
+          round: row['round'] as int? ?? 1,
+          kitchenStatus: row['kitchen_status'] as String? ?? 'served',
+          discountAmount: (row['discount_amount'] as num?)?.toDouble() ?? 0,
+          discountType: CartItem.discountTypeFromString(
+            row['discount_type'] as String?,
+          ),
+        );
+      }
       if (row['product_id'] == null) {
         return CartItem(
           product: Product.promo(
@@ -69,6 +88,8 @@ List<CartItem> _rowsToCartItems(List<Map<String, dynamic>> rows) {
         product: product,
         selectedVariant: vMap != null ? ProductVariant.fromMap(vMap) : null,
         quantity: row['quantity'] as int,
+        lineKind: kind,
+        guestPackageId: row['guest_package_id'] as String?,
         costAtSale: (row['cost_at_sale'] as num?)?.toDouble() ?? 0,
         notes: row['notes'] as String?,
         round: row['round'] as int? ?? 1,
@@ -235,6 +256,58 @@ final completedOrdersProvider = Provider<List<Order>>((ref) {
 });
 
 // ── OrderService ──────────────────────────────────────────────────────────────
+
+/// Orders created on one calendar day (device local time), for any date.
+/// The live stream above only covers the last 30 days.
+final ordersForDayProvider = FutureProvider.autoDispose
+    .family<List<Order>, DateTime>((ref, day) async {
+  final businessId = ref.watch(activeBusinessIdProvider);
+  if (businessId == null) return [];
+  final from = DateTime(day.year, day.month, day.day);
+  final to = from.add(const Duration(days: 1));
+  final local = ref.read(localDbServiceProvider);
+
+  if (ref.read(isOnlineProvider)) {
+    try {
+      final client = ref.read(supabaseClientProvider);
+      final rows = (await client
+              .from('orders')
+              .select()
+              .eq('business_id', businessId)
+              .gte('created_at', from.toUtc().toIso8601String())
+              .lt('created_at', to.toUtc().toIso8601String())
+              .order('created_at', ascending: false)
+              .timeout(const Duration(seconds: 15)) as List)
+          .cast<Map<String, dynamic>>();
+      final byOrder = <String, List<Map<String, dynamic>>>{};
+      if (rows.isNotEmpty) {
+        final itemRows = await client
+            .from('order_items')
+            .select(
+              '*, products(id, name, price, track_inventory, stock_quantity, business_id, is_available, is_active, send_to_kitchen), product_variants(id, product_id, name, price_delta, cost_price, stock_quantity, is_active)',
+            )
+            .inFilter('order_id', rows.map((r) => r['id'] as String).toList());
+        for (final r in itemRows as List) {
+          final m = r as Map<String, dynamic>;
+          byOrder.putIfAbsent(m['order_id'] as String, () => []).add(m);
+        }
+      }
+      return [
+        for (final r in rows)
+          Order.fromMap(
+            r,
+            items: _rowsToCartItems(byOrder[r['id'] as String] ?? []),
+          ),
+      ];
+    } catch (e) {
+      debugPrint('[Orders] day fetch failed, using local cache: $e');
+    }
+  }
+  return (await local.getOrders(businessId)).where((o) {
+    final t = o.createdAt.toLocal();
+    return !t.isBefore(from) && t.isBefore(to);
+  }).toList();
+});
 
 final orderServiceProvider = Provider<OrderService>((ref) {
   return OrderService(
@@ -980,6 +1053,7 @@ class OrderService {
     bool trackInventory = false,
     int currentStock = 0,
     String? variantId,
+    int round = 1,
   }) async {
     _requireAccess();
     final voidId = const Uuid().v4();
@@ -991,6 +1065,7 @@ class OrderService {
     await _local.voidOrderItem(
       voidId: voidId,
       variantId: variantId,
+      round: round,
       orderId: orderId,
       productId: productId,
       productName: productName,
@@ -1065,18 +1140,14 @@ class OrderService {
     // 3. Sync to Supabase when online.
     if (_isOnline) {
       try {
-        // Insert the void record
-        await _client.from('void_order_items').insert({
-          ...voidRecord.toMap(),
-          if (variantId != null) 'variant_id': variantId,
-        });
-
-        // Remove item from Supabase order_items
+        // Remove the exact line first (round + quantity disambiguate repeats).
         var find = _client
             .from('order_items')
             .select('id')
             .eq('order_id', orderId)
-            .eq('product_id', productId);
+            .eq('product_id', productId)
+            .eq('round', round)
+            .eq('quantity', quantity);
         find = find.isFilter('promo_group_id', null);
         find =
             variantId != null
@@ -1089,6 +1160,16 @@ class OrderService {
               .delete()
               .eq('id', target['id'] as String);
         }
+
+        // Then record the void (idempotent).
+        await _client.from('void_order_items').upsert(
+          {
+            ...voidRecord.toMap(),
+            if (variantId != null) 'variant_id': variantId,
+          },
+          onConflict: 'id',
+          ignoreDuplicates: true,
+        );
 
         // Fetch remaining items to decide order fate
         final remaining = await _client
@@ -1168,6 +1249,7 @@ class OrderService {
         'track_inventory': trackInventory,
         'current_stock': currentStock,
         'business_id': businessId,
+        'round': round,
       },
     );
 
@@ -1419,7 +1501,7 @@ class OrderService {
     if (!item.isPromo) {
       return [
         {
-          'product_id': item.product.id,
+          'product_id': item.isServiceLine ? null : item.product.id,
           'product_name': item.product.name,
           'unit_price': item.effectivePrice,
           'quantity': item.quantity,
@@ -1563,6 +1645,9 @@ class OrderService {
           ...rows[i],
           'round': round,
           'kitchen_status': item.hasKitchenWork ? 'pending' : 'served',
+          'line_kind': i == 0 ? item.lineKind : 'item',
+          'guest_package_id': i == 0 ? item.guestPackageId : null,
+          if (i == 0 && item.isServiceLine) 'product_id': null,
           'discount_amount': i == 0 ? item.discountAmount : 0,
           'discount_type': i == 0 ? item.discountType.name : 'fixed',
         },

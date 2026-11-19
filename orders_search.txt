@@ -1,0 +1,138 @@
+﻿lib\core\models\order.dart:116: bool get isOpenTicket => paidAt == null && status != OrderStatus.cancelled;
+lib\core\models\promo.dart:132: bool get isWithinDateRange {
+lib\core\models\promo.dart:139: bool get isPurchasable => isActive && isWithinDateRange;
+lib\core\models\samgyup.dart:137: bool get isOpen => status == SamgyupSessionStatus.open;
+lib\core\providers\lan_orders_notifier.dart:69: .getOrders(businessId);
+lib\core\providers\order_provider.dart:144: final cached = await local.getOrders(businessId);
+lib\core\providers\order_provider.dart:155: final refreshed = await local.getOrders(businessId);
+lib\core\providers\order_provider.dart:226: final localAll = await local.getOrders(businessId);
+lib\core\providers\order_provider.dart:242: final pendingOrdersProvider = Provider<List<Order>>((ref) {
+lib\core\providers\order_provider.dart:253: final completedOrdersProvider = Provider<List<Order>>((ref) {
+lib\core\providers\order_provider.dart:306: return (await local.getOrders(businessId)).where((o) {
+lib\core\providers\order_provider.dart:1453: final orders = await _local.getOrders(businessId);
+lib\core\services\local_db_service.dart:1884: Future<List<Order>> getOrders(String businessId) async {
+lib\core\services\samgyup_service.dart:140: if (!s.isOpen) throw const SamgyupException('This session is already closed.');
+lib\core\services\samgyup_service.dart:692: if (session == null || !session.isOpen) return null;
+lib\core\services\samgyup_service.dart:721: if (s == null || !s.isOpen) return;
+lib\core\services\samgyup_service.dart:738: if (s == null || !s.isOpen) return;
+lib\core\services\sync_queue_service.dart:350: final isOpenStatus = const {
+lib\core\services\sync_queue_service.dart:362: if (isOpenStatus) 'completed',
+lib\features\admin\businesses\admin_business_detail_screen.dart:321: final date = await showDatePicker(
+lib\features\inventory\inventory_screen.dart:35: return DefaultTabController(
+lib\features\inventory\inventory_screen.dart:45: child: TabBar(
+lib\features\inventory\inventory_screen.dart:63: child: TabBarView(
+lib\features\inventory\widgets\promo_builder_dialog.dart:855: final picked = await showDatePicker(
+lib\features\inventory\widgets\promo_settings_section.dart:229: final expired = promo.isActive && !promo.isWithinDateRange;
+lib\features\orders\orders_screen.dart:21: import '../tables/open_tab_provider.dart';
+lib\features\orders\orders_screen.dart:83: bottom: TabBar(
+lib\features\orders\orders_screen.dart:109: future: ref.read(localDbServiceProvider).getOrders(businessId),
+lib\features\orders\orders_screen.dart:182: final d = await showDatePicker(
+lib\features\orders\orders_screen.dart:248: final open = orders.where((o) => o.isOpenTicket).toList();
+lib\features\orders\orders_screen.dart:249: final hiddenOpen = all.where((o) => o.isOpenTicket).length - open.length;
+lib\features\orders\orders_screen.dart:250: return TabBarView(
+lib\features\orders\orders_screen.dart:1706: ref.read(openTabProvider.notifier).state = OpenTab(
+lib\features\pos\widgets\cart_panel.dart:11: import '../../tables/open_tab_provider.dart';
+lib\features\pos\widgets\cart_panel.dart:40: final tabRaw = ref.watch(openTabProvider);
+lib\features\pos\widgets\cart_panel.dart:517: ref.read(openTabProvider.notifier).state = null;
+lib\features\pos\widgets\cart_panel.dart:799: Future<void> _addToTab(BuildContext context, OpenTab tab) async {
+lib\features\pos\widgets\cart_panel.dart:818: ref.read(openTabProvider.notifier).state = null;
+lib\features\reports\reports_providers.dart:211: final selectedDateProvider = StateProvider<DateTime>((ref) {
+lib\features\reports\reports_providers.dart:222: class DateRange {
+lib\features\reports\reports_providers.dart:226: const DateRange({
+lib\features\reports\reports_providers.dart:241: other is DateRange &&
+lib\features\reports\reports_providers.dart:250: final dateRangeProvider = StateProvider<DateRange>((ref) {
+lib\features\reports\reports_providers.dart:253: return DateRange(start: today, end: today, preset: RangePreset.day);
+lib\features\reports\reports_providers.dart:257: final heatmapProvider = FutureProvider.family<WeeklyHeatmap, DateRange>((
+lib\features\reports\reports_providers.dart:325: ({DateRange range, int threshold})
+lib\features\reports\reports_providers.dart:410: final periodReportProvider = FutureProvider.family<DailyReport, DateRange>((
+lib\features\reports\reports_screen.dart:47: final selectedDate = ref.watch(selectedDateProvider);
+lib\features\reports\reports_screen.dart:48: final dateRange = ref.watch(dateRangeProvider);
+lib\features\reports\reports_screen.dart:56: final isRangeMode = !dateRange.isSingleDay;
+lib\features\reports\reports_screen.dart:61: ? ref.watch(periodReportProvider(dateRange))
+lib\features\reports\reports_screen.dart:62: : ref.watch(dailyReportProvider(selectedDate));
+lib\features\reports\reports_screen.dart:63: final shiftAsync = ref.watch(shiftReportProvider(selectedDate));
+lib\features\reports\reports_screen.dart:96: selectedDate: selectedDate,
+lib\features\reports\reports_screen.dart:97: dateRange: dateRange,
+lib\features\reports\reports_screen.dart:113: ref.read(selectedDateProvider.notifier).state =
+lib\features\reports\reports_screen.dart:114: selectedDate.subtract(const Duration(days: 1)),
+lib\features\reports\reports_screen.dart:116: isRangeMode || _isToday(selectedDate)
+lib\features\reports\reports_screen.dart:120: .read(selectedDateProvider.notifier)
+lib\features\reports\reports_screen.dart:121: .state = selectedDate.add(const Duration(days: 1)),
+lib\features\reports\reports_screen.dart:123: final picked = await showDatePicker(
+lib\features\reports\reports_screen.dart:125: initialDate: selectedDate,
+lib\features\reports\reports_screen.dart:130: ref.read(selectedDateProvider.notifier).state = picked;
+lib\features\reports\reports_screen.dart:131: ref.read(dateRangeProvider.notifier).state = DateRange(
+lib\features\reports\reports_screen.dart:139: _isToday(selectedDate) && !isRangeMode
+lib\features\reports\reports_screen.dart:144: ref.read(selectedDateProvider.notifier).state = today;
+lib\features\reports\reports_screen.dart:145: ref.read(dateRangeProvider.notifier).state = DateRange(
+lib\features\reports\reports_screen.dart:152: ref.read(dateRangeProvider.notifier).state = range;
+lib\features\reports\reports_screen.dart:153: ref.read(selectedDateProvider.notifier).state = range.start;
+lib\features\reports\reports_screen.dart:157: final result = await showDateRangePicker(
+lib\features\reports\reports_screen.dart:161: initialDateRange: DateTimeRange(
+lib\features\reports\reports_screen.dart:162: start: dateRange.start,
+lib\features\reports\reports_screen.dart:163: end: dateRange.end,
+lib\features\reports\reports_screen.dart:167: ref.read(dateRangeProvider.notifier).state = DateRange(
+lib\features\reports\reports_screen.dart:172: ref.read(selectedDateProvider.notifier).state = result.start;
+lib\features\reports\reports_screen.dart:202: isToday: _isToday(selectedDate) && !isRangeMode,
+lib\features\reports\reports_screen.dart:203: dateRange: isRangeMode ? dateRange : null,
+lib\features\reports\reports_screen.dart:243: final DateTime selectedDate;
+lib\features\reports\reports_screen.dart:244: final DateRange dateRange;
+lib\features\reports\reports_screen.dart:253: final ValueChanged<DateRange> onRangeChanged;
+lib\features\reports\reports_screen.dart:260: required this.selectedDate,
+lib\features\reports\reports_screen.dart:261: required this.dateRange,
+lib\features\reports\reports_screen.dart:289: selectedDate,
+lib\features\reports\reports_screen.dart:293: dateRange,
+lib\features\reports\reports_screen.dart:296: selectedDate,
+lib\features\reports\reports_screen.dart:300: dateRange,
+lib\features\reports\reports_screen.dart:306: current: dateRange,
+lib\features\reports\reports_screen.dart:323: DateRange dateRange,
+lib\features\reports\reports_screen.dart:359: dateRange: dateRange,
+lib\features\reports\reports_screen.dart:371: DateRange dateRange,
+lib\features\reports\reports_screen.dart:406: dateRange: dateRange,
+lib\features\reports\reports_screen.dart:436: _formatDateShort(selectedDate),
+lib\features\reports\reports_screen.dart:490: _formatDateShort(selectedDate),
+lib\features\reports\reports_screen.dart:711: final DateRange current;
+lib\features\reports\reports_screen.dart:712: final ValueChanged<DateRange> onChanged;
+lib\features\reports\reports_screen.dart:735: DateRange(start: today, end: today, preset: RangePreset.day),
+lib\features\reports\reports_screen.dart:744: DateRange(
+lib\features\reports\reports_screen.dart:757: DateRange(
+lib\features\reports\report_excel_service.dart:195: DateRange? dateRange,
+lib\features\reports\report_excel_service.dart:212: final rangeStart = dateRange?.start ?? date;
+lib\features\reports\report_excel_service.dart:213: final rangeEnd = dateRange?.end ?? date;
+lib\features\reports\report_excel_service.dart:263: (dateRange != null && !dateRange.isSingleDay)
+lib\features\reports\report_excel_service.dart:264: ? '${_fmtDate(dateRange.start)}_to_${_fmtDate(dateRange.end)}'
+lib\features\reports\widgets\audit_log_tab.dart:264: _DateRangeButton(
+lib\features\reports\widgets\audit_log_tab.dart:322: class _DateRangeButton extends StatelessWidget {
+lib\features\reports\widgets\audit_log_tab.dart:327: const _DateRangeButton({
+lib\features\reports\widgets\audit_log_tab.dart:340: final result = await showDateRangePicker(
+lib\features\reports\widgets\audit_log_tab.dart:344: initialDateRange:
+lib\features\reports\widgets\daily_tab.dart:17: final DateRange? dateRange;
+lib\features\reports\widgets\daily_tab.dart:25: this.dateRange,
+lib\features\reports\widgets\daily_tab.dart:74: if (dateRange != null && !dateRange!.isSingleDay)
+lib\features\reports\widgets\daily_tab.dart:94: '${dateRange!.dayCount}-day summary: '
+lib\features\reports\widgets\daily_tab.dart:95: '${_fmtShortDate(dateRange!.start)} – '
+lib\features\reports\widgets\daily_tab.dart:96: '${_fmtShortDate(dateRange!.end)}',
+lib\features\reports\widgets\daily_tab.dart:252: if (dateRange != null && !dateRange!.isSingleDay) ...[
+lib\features\reports\widgets\daily_tab.dart:253: SalesHeatmap(dateRange: dateRange!, accent: accent),
+lib\features\reports\widgets\daily_tab.dart:286: dateRange: dateRange,
+lib\features\reports\widgets\daily_tab.dart:1179: final DateRange? dateRange;
+lib\features\reports\widgets\daily_tab.dart:1186: required this.dateRange,
+lib\features\reports\widgets\daily_tab.dart:1204: widget.dateRange ??
+lib\features\reports\widgets\daily_tab.dart:1205: DateRange(start: today, end: today, preset: RangePreset.day);
+lib\features\reports\widgets\daily_tab.dart:1535: final DateRange dateRange;
+lib\features\reports\widgets\daily_tab.dart:1540: required this.dateRange,
+lib\features\reports\widgets\daily_tab.dart:1551: final heatmapAsync = ref.watch(heatmapProvider(dateRange));
+lib\features\reports\widgets\export_button.dart:20: final DateRange? dateRange;
+lib\features\reports\widgets\export_button.dart:27: this.dateRange,
+lib\features\reports\widgets\export_button.dart:63: dateRange: widget.dateRange,
+lib\features\reports\widgets\export_button.dart:136: final range = widget.dateRange;
+lib\features\reports\widgets\shifts_tab.dart:287: final isOpen = shift.status == ShiftStatus.open;
+lib\features\reports\widgets\shifts_tab.dart:288: final statusColor = isOpen ? _amber : _green;
+lib\features\reports\widgets\shifts_tab.dart:385: isOpen ? 'Open' : 'Closed',
+lib\features\tables\floor_plan_view.dart:12: import 'open_tab_provider.dart';
+lib\features\tables\floor_plan_view.dart:259: final local = await ref.read(localDbServiceProvider).getOrders(businessId);
+lib\features\tables\floor_plan_view.dart:292: ref.read(openTabProvider.notifier).state = OpenTab(
+lib\features\tables\open_tab_provider.dart:4: class OpenTab {
+lib\features\tables\open_tab_provider.dart:13: const OpenTab({
+lib\features\tables\open_tab_provider.dart:31: final openTabProvider = StateProvider<OpenTab?>((ref) => null);
+lib\features\tables\table_provider.dart:205: final orders = await local.getOrders(_businessId!);

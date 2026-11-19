@@ -33,6 +33,10 @@ class AuditAction {
   static const creditAdded = 'credit_added';
   static const creditPaid = 'credit_paid';
   static const drawerOpenNoSale = 'drawer_open_no_sale';
+  static const samgyupSession = 'samgyup_session';
+  static const samgyupClock = 'samgyup_clock';
+  static const samgyupRefill = 'samgyup_refill';
+  static const samgyupOvertime = 'samgyup_overtime';
 }
 
 // ── Provider ──────────────────────────────────────────────────────────────────

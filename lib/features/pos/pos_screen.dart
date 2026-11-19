@@ -17,6 +17,7 @@ import '../orders/orders_screen.dart';
 import '../reports/reports_screen.dart';
 import '../settings/settings_screen.dart';
 import '../tables/table_selector.dart';
+import '../samgyup/samgyup_home.dart';
 import 'widgets/cart_panel.dart';
 import 'widgets/category_bar.dart';
 import 'widgets/layout/top_bar.dart';
@@ -107,8 +108,15 @@ class POSScreen extends ConsumerWidget {
       ref.read(posRequestedTabProvider.notifier).state = null;
     });
 
+    // Kitchen tab (if present) already keeps its own alert listener alive in
+    // the IndexedStack. Mount the global one only when there is no such tab.
+    final hasKitchenTab = screens.any((s) => s.label == 'Kitchen');
+
     return Scaffold(
-      body: PinLockOverlay(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          PinLockOverlay(
         child: switch (layout) {
           _Layout.phonePortrait || _Layout.tabletPortrait => _PortraitShell(
             featureManager: fm,
@@ -131,6 +139,9 @@ class POSScreen extends ConsumerWidget {
             },
           ),
         },
+      ),
+          if (!locked && !hasKitchenTab) const PosKitchenAlertListener(),
+        ],
       ),
     );
   }
@@ -173,7 +184,12 @@ class POSScreen extends ConsumerWidget {
         _ScreenEntry(
           icon: Icons.point_of_sale_rounded,
           label: 'POS',
-          widget: _POSMain(featureManager: fm, layout: layout),
+          widget:
+              fm.isSamgyupMode
+                  ? SamgyupHome(
+                    quickSale: _POSMain(featureManager: fm, layout: layout),
+                  )
+                  : _POSMain(featureManager: fm, layout: layout),
         ),
       if (allowed('orders'))
         _ScreenEntry(

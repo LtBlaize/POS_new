@@ -16,7 +16,7 @@ class CheckoutSectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text.toUpperCase(),
-      style: const TextStyle(
+      style: TextStyle(
         color: CheckoutTheme.textLow,
         fontSize: 10,
         fontWeight: FontWeight.w700,
@@ -119,7 +119,7 @@ class _ActionBarState extends State<ActionBar> {
 
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         border: Border(top: BorderSide(color: CheckoutTheme.border)),
       ),
       child: Column(
@@ -165,7 +165,7 @@ class _ActionBarState extends State<ActionBar> {
           ),
           if (widget.isRestaurant && widget.existingOrderId == null) ...[
             const SizedBox(height: 8),
-            const Text(
+            Text(
               '"Open Ticket" saves the order and sends it to the kitchen — customer pays later',
               textAlign: TextAlign.center,
               style: TextStyle(
@@ -226,7 +226,7 @@ class _ConfirmButton extends StatelessWidget {
         alignment: Alignment.center,
         child:
             loading
-                ? const SizedBox(
+                ? SizedBox(
                   width: 20,
                   height: 20,
                   child: CircularProgressIndicator(
@@ -279,7 +279,7 @@ class _GhostButton extends StatelessWidget {
         alignment: Alignment.center,
         child:
             loading
-                ? const SizedBox(
+                ?  SizedBox(
                   width: 18,
                   height: 18,
                   child: CircularProgressIndicator(
@@ -294,7 +294,7 @@ class _GhostButton extends StatelessWidget {
                     const SizedBox(width: 6),
                     Text(
                       label,
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: CheckoutTheme.textMid,
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -322,29 +322,29 @@ class _PrintBillButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const amber = Color(0xFFFFB547);
+    final amber = CheckoutTheme.amber;
     return GestureDetector(
       onTap: disabled ? null : onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         height: 52,
         decoration: BoxDecoration(
-          color: const Color(0xFFFFB547),
+          color: disabled ? CheckoutTheme.elevated : CheckoutTheme.amber,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color:
-                disabled ? CheckoutTheme.border : amber.withValues(alpha: 0.5),
+                disabled ? CheckoutTheme.border : amber,
           ),
         ),
         alignment: Alignment.center,
         child:
             loading
-                ? const SizedBox(
+                ? SizedBox(
                   width: 18,
                   height: 18,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: amber,
+                    color: CheckoutTheme.onAmber,
                   ),
                 )
                 : Row(
@@ -352,15 +352,15 @@ class _PrintBillButton extends StatelessWidget {
                   children: [
                     Icon(
                       Icons.receipt_long_outlined,
-                      color: disabled ? CheckoutTheme.textLow : amber,
-                      size: 16,
+                      color: disabled ? CheckoutTheme.textLow : CheckoutTheme.onAmber,
+                      size: 20,
                     ),
                     const SizedBox(width: 6),
                     Text(
                       'Print Bill',
                       style: TextStyle(
-                        color: disabled ? CheckoutTheme.textLow : amber,
-                        fontSize: 13,
+                        color: disabled ? CheckoutTheme.textLow : CheckoutTheme.onAmber,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
                       ),
                     ),

@@ -131,7 +131,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
   void _handleTap(TableEntry table) {
     if (widget.editMode) return;
     if (table.status == TableStatus.occupied) {
-      _confirmFree(context, table.name);
+      _showOccupiedSheet(table);
     } else {
       ref.read(tableProvider.notifier).selectTable(table.name);
       widget.onSelectTable?.call(table.name);

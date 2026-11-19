@@ -23,6 +23,9 @@ class BusinessConfig {
   final bool enableBarcodeScanner;
   final bool enableInventoryAlerts;
   final int lowStockThreshold;
+  final String diningMode; // 'standard' | 'samgyup' (set at signup, locked)
+
+  bool get isSamgyup => diningMode == 'samgyup';
 
   const BusinessConfig({
     required this.id,
@@ -37,6 +40,7 @@ class BusinessConfig {
     this.enableBarcodeScanner = false,
     this.enableInventoryAlerts = false,
     this.lowStockThreshold = 5,
+    this.diningMode = 'standard',
   });
 
   factory BusinessConfig.fromMap(Map<String, dynamic> m) => BusinessConfig(
@@ -52,6 +56,7 @@ class BusinessConfig {
     enableBarcodeScanner: m['enable_barcode_scanner'] as bool? ?? false,
     enableInventoryAlerts: m['enable_inventory_alerts'] as bool? ?? false,
     lowStockThreshold: m['low_stock_threshold'] as int? ?? 5,
+    diningMode: m['dining_mode'] as String? ?? 'standard',
   );
 
   Map<String, dynamic> toMap() => {
@@ -93,6 +98,7 @@ class BusinessConfig {
     enableBarcodeScanner: enableBarcodeScanner ?? this.enableBarcodeScanner,
     enableInventoryAlerts: enableInventoryAlerts ?? this.enableInventoryAlerts,
     lowStockThreshold: lowStockThreshold ?? this.lowStockThreshold,
+    diningMode: diningMode,
   );
 }
 
