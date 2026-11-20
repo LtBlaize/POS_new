@@ -19,6 +19,9 @@ import '../../../config/business_config.dart';
 import '../../auth/manager_override_dialog.dart';
 import '../../../core/services/audit_service.dart';
 
+
+  bool _addingToTab = false;
+
 class CartPanel extends ConsumerStatefulWidget {
   final FeatureManager featureManager;
   final VoidCallback? onTabAdded;
@@ -796,14 +799,23 @@ extension _CartPanelDialogs on _CartPanelState {
       ),
     );
   }
+
+
   Future<void> _addToTab(BuildContext context, OpenTab tab) async {
-    final result = await ref
-        .read(checkoutServiceProvider)
-        .addToTab(
-          orderId: tab.orderId,
-          hasKitchen: widget.featureManager.hasFeature('kitchen'),
-          items: ref.read(cartProvider),
-        );
+    if (_addingToTab) return;
+    _addingToTab = true;
+    final CheckoutResult result;
+    try {
+      result = await ref
+          .read(checkoutServiceProvider)
+          .addToTab(
+            orderId: tab.orderId,
+            hasKitchen: widget.featureManager.hasFeature('kitchen'),
+            items: ref.read(cartProvider),
+          );
+    } finally {
+      _addingToTab = false;
+    }
     if (!context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     if (result.status == CheckoutStatus.error) {

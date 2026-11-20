@@ -55,6 +55,17 @@ class _TableSettingsSectionState extends ConsumerState<TableSettingsSection> {
 
       _nameController.clear();
       await ref.read(tableProvider.notifier).refresh();
+    } catch (e) {
+      if (mounted) {
+        final dup = e.toString().contains('23505');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              dup ? '"$name" already exists' : 'Could not add table: $e',
+            ),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _adding = false);
     }

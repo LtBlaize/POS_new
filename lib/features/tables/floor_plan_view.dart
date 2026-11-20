@@ -21,7 +21,21 @@ class FloorPlanView extends ConsumerStatefulWidget {
   /// If true, tables are draggable (settings/edit mode)
   final bool editMode;
 
-  const FloorPlanView({super.key, this.onSelectTable, this.editMode = false});
+  /// Samgyup mode: lets the host screen handle taps. Return 'pay' or 'add' to
+  /// run those flows, 'default' for the standard behaviour, or null to do nothing.
+  final Future<String?> Function(TableEntry table)? onTableTap;
+
+  /// Optional replacement for the tile's status label. Return null to keep
+  /// the default ("Busy" / "Free" / "Selected").
+  final Widget? Function(TableEntry table)? statusBuilder;
+
+  const FloorPlanView({
+    super.key,
+    this.onSelectTable,
+    this.editMode = false,
+    this.onTableTap,
+    this.statusBuilder,
+  });
 
   @override
   ConsumerState<FloorPlanView> createState() => _FloorPlanViewState();
@@ -128,8 +142,16 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
     );
   }
 
-  void _handleTap(TableEntry table) {
+  Future<void> _handleTap(TableEntry table) async {
     if (widget.editMode) return;
+    final custom = widget.onTableTap;
+    if (custom != null) {
+      final action = await custom(table);
+      if (!mounted) return;
+      if (action == 'pay') return _startPay(table);
+      if (action == 'add') return _startAddToTab(table);
+      if (action != 'default') return;
+    }
     if (table.status == TableStatus.occupied) {
       _showOccupiedSheet(table);
     } else {
@@ -171,6 +193,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
                   editMode: false,
                   onTap: () => _handleTap(table),
                   onDragEnd: (_, _) {},
+                  statusBuilder: widget.statusBuilder,
                 ),
             ],
           ),
@@ -398,6 +421,7 @@ class _TableWidget extends StatefulWidget {
   final bool editMode;
   final VoidCallback onTap;
   final void Function(double x, double y) onDragEnd;
+  final Widget? Function(TableEntry table)? statusBuilder;
 
   const _TableWidget({
     super.key,
@@ -406,6 +430,7 @@ class _TableWidget extends StatefulWidget {
     required this.editMode,
     required this.onTap,
     required this.onDragEnd,
+    this.statusBuilder,
   });
 
   @override
@@ -498,17 +523,18 @@ class _TableWidgetState extends State<_TableWidget> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            Text(
-              widget.table.status == TableStatus.occupied
-                  ? 'Busy'
-                  : widget.isSelected
-                  ? 'Selected'
-                  : 'Free',
-              style: TextStyle(
-                fontSize: 9,
-                color: _textColor.withValues(alpha: 0.7),
-              ),
-            ),
+            widget.statusBuilder?.call(widget.table) ??
+                Text(
+                  widget.table.status == TableStatus.occupied
+                      ? 'Busy'
+                      : widget.isSelected
+                      ? 'Selected'
+                      : 'Free',
+                  style: TextStyle(
+                    fontSize: 9,
+                    color: _textColor.withValues(alpha: 0.7),
+                  ),
+                ),
           ],
         ),
       ),

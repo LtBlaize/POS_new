@@ -1,0 +1,13 @@
+﻿===== lib\features\pos\widgets\receipt\restaurant_receipt_view.dart =====
+127: for (final c in item.promoComponents!)
+187: for (final leg in paymentBreakdown!)
+423: if (order.items.isNotEmpty) ...[
+433: order.items
+===== lib\core\services\receipt_service.dart =====
+===== lib\core\services\thermal_print_service.dart =====
+===== escpos_receipts: all item loops =====
+125: for (final item in order.items.where((i) => i.lineKind != 'refill')) {
+141: for (final c in item.promoComponents!) {
+228: for (final r in d.header) {
+231: for (final sec in d.sections) {
+234: for (final r in sec.rows) {

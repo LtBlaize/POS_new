@@ -170,18 +170,17 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             ),
             const SizedBox(height: 16),
             AuthTextField(
-              label: 'SET PIN (4–6 digits)',
+              label: 'SET PIN (4 digits)',
               hint: '••••',
               controller: _pinCtrl,
               isPassword: true,
               keyboardType: TextInputType.number,
-              maxLength: 6,
+              maxLength: 4,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               textInputAction: TextInputAction.next,
               prefixIcon: Icons.pin_outlined,
               validator: (v) {
                 if (v == null || v.length < 4) return 'Min 4 digits';
-                if (v.length > 6) return 'Max 6 digits';
                 return null;
               },
             ),
@@ -192,7 +191,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               controller: _pinConfirmCtrl,
               isPassword: true,
               keyboardType: TextInputType.number,
-              maxLength: 6,
+              maxLength: 4,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               textInputAction: TextInputAction.done,
               onSubmitted: (_) {

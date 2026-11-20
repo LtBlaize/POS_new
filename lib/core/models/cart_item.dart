@@ -3,7 +3,16 @@ import 'product_variant.dart';
 import 'promo.dart';
 
 // REPLACE
-enum DiscountType { percentage, fixed }
+enum DiscountType {
+  percentage('percentage'),
+  fixed('fixed');
+
+  const DiscountType(this.wire);
+
+  /// Real member (not an extension), so it works even on dynamic values.
+  /// Matches the DB values ('fixed' / 'percentage').
+  final String wire;
+}
 
 class CartItem {
   final Product product;
@@ -256,7 +265,7 @@ class CartItem {
     'product_send_to_kitchen': product.sendToKitchen,
     'quantity': quantity,
     'discount_amount': discountAmount,
-    'discount_type': discountType.name,
+    'discount_type': discountType.wire,
     'variant_id': selectedVariant?.id,
     'variant_name': selectedVariant?.name,
     'variant_price_delta': selectedVariant?.priceDelta,

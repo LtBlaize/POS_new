@@ -1,0 +1,2673 @@
+﻿
+
+
+===== GIT DIFF STAT =====
+
+ analyze.txt                                        | Bin 21814 -> 1056 bytes
+ lib/core/models/staff.dart                         |   8 +-
+ lib/core/providers/lan_orders_notifier.dart        |   1 -
+ lib/core/providers/order_provider.dart             | 107 ++++++++++++---
+ lib/core/providers/staff_provider.dart             |   9 +-
+ lib/core/services/checkout_service.dart            |  58 +++++---
+ lib/core/services/local_db_service.dart            |  26 +++-
+ lib/core/services/sync_queue_service.dart          | 147 ++++++++++++++++++---
+ lib/features/auth/manager_override_dialog.dart     |  21 ++-
+ lib/features/auth/pin_lock_overlay.dart            |  41 +++++-
+ lib/features/auth/register_screen.dart             |   7 +-
+ lib/features/orders/orders_screen.dart             |  16 ++-
+ lib/features/orders/widgets/void_item_dialog.dart  |  24 +++-
+ lib/features/pos/dialogs/checkout_dialog.dart      |   1 +
+ lib/features/pos/dialogs/split_bill_dialog.dart    |  10 +-
+ lib/features/pos/widgets/cart_panel.dart           |  26 +++-
+ .../settings/widgets/staff_settings_section.dart   |  49 ++++++-
+ .../settings/widgets/table_settings_section.dart   |  11 ++
+ test/core/services/samgyup_migration_test.dart     |   6 +-
+ test/widget_test.dart                              |  30 -----
+ 20 files changed, 474 insertions(+), 124 deletions(-)
+
+
+===== SAMGYUP REFERENCES IN LIB =====
+
+\lib\config\business_config.dart:26: final String diningMode; // 'standard' | 'samgyup' (set at signup, locked)
+\lib\config\business_config.dart:28: bool get isSamgyup => diningMode == 'samgyup';
+\lib\config\business_config.dart:43: this.diningMode = 'standard',
+\lib\config\business_config.dart:59: diningMode: m['dining_mode'] as String? ?? 'standard',
+\lib\config\business_config.dart:101: diningMode: diningMode,
+\lib\core\models\cart_item.dart:268: 'line_kind': lineKind,
+\lib\core\models\cart_item.dart:269: 'guest_package_id': guestPackageId,
+\lib\core\models\cart_item.dart:305: lineKind: m['line_kind'] as String? ?? 'item',
+\lib\core\models\cart_item.dart:306: guestPackageId: m['guest_package_id'] as String?,
+\lib\core\models\samgyup.dart:1: // lib/core/models/samgyup.dart
+\lib\core\models\samgyup.dart:3: // Samgyup models. Column names match the Supabase v2 tables and the local
+\lib\core\models\samgyup.dart:7: enum SamgyupSessionStatus { open, closed, cancelled }
+\lib\core\models\samgyup.dart:34: class SamgyupPackage {
+\lib\core\models\samgyup.dart:50: const SamgyupPackage({
+\lib\core\models\samgyup.dart:74: factory SamgyupPackage.fromMap(Map<String, dynamic> m) => SamgyupPackage(
+\lib\core\models\samgyup.dart:108: class SamgyupSession {
+\lib\core\models\samgyup.dart:116: final SamgyupSessionStatus status;
+\lib\core\models\samgyup.dart:122: const SamgyupSession({
+\lib\core\models\samgyup.dart:130: this.status = SamgyupSessionStatus.open,
+\lib\core\models\samgyup.dart:137: bool get isOpen => status == SamgyupSessionStatus.open;
+\lib\core\models\samgyup.dart:139: factory SamgyupSession.fromMap(Map<String, dynamic> m) => SamgyupSession(
+\lib\core\models\samgyup.dart:148: SamgyupSessionStatus.values,
+\lib\core\models\samgyup.dart:150: SamgyupSessionStatus.open,
+\lib\core\models\samgyup.dart:213: required SamgyupPackage package,
+\lib\core\providers\order_provider.dart:45: (row['line_kind'] as String? ?? 'item') == 'item',
+\lib\core\providers\order_provider.dart:47: final kind = row['line_kind'] as String? ?? 'item';
+\lib\core\providers\order_provider.dart:51: guestPackageId: row['guest_package_id'] as String? ?? '',
+\lib\core\providers\order_provider.dart:94: guestPackageId: row['guest_package_id'] as String?,
+\lib\core\providers\order_provider.dart:1721: 'line_kind': i == 0 ? item.lineKind : 'item',
+\lib\core\providers\order_provider.dart:1722: 'guest_package_id': i == 0 ? item.guestPackageId : null,
+\lib\core\services\audit_service.dart:36: static const samgyupSession = 'samgyup_session';
+\lib\core\services\audit_service.dart:37: static const samgyupClock = 'samgyup_clock';
+\lib\core\services\audit_service.dart:38: static const samgyupRefill = 'samgyup_refill';
+\lib\core\services\audit_service.dart:39: static const samgyupOvertime = 'samgyup_overtime';
+\lib\core\services\checkout_service.dart:24: import 'samgyup_service.dart';
+\lib\core\services\checkout_service.dart:159: final samgyupWhy = await _ref
+\lib\core\services\checkout_service.dart:160: .read(samgyupServiceProvider)
+\lib\core\services\checkout_service.dart:162: if (samgyupWhy != null) return CheckoutResult.error(samgyupWhy);
+\lib\core\services\checkout_service.dart:193: _ref.read(featureManagerProvider).isSamgyupMode) {
+\lib\core\services\checkout_service.dart:197: .read(samgyupServiceProvider)
+\lib\core\services\checkout_service.dart:331: await _ref.read(samgyupServiceProvider).closeAfterPayment(order.id);
+\lib\core\services\event_bus.dart:39: static const samgyupSessionChanged = 'samgyup.session_changed';
+\lib\core\services\event_bus.dart:40: static const samgyupClockChanged = 'samgyup.clock_changed';
+\lib\core\services\feature_manager.dart:22: static const String samgyup = 'samgyup';
+\lib\core\services\feature_manager.dart:105: // Growth for Samgyup / Korean BBQ: sized for a large dining floor.
+\lib\core\services\feature_manager.dart:106: const _samgyupGrowthLimits = PlanLimits(
+\lib\core\services\feature_manager.dart:121: PlanLimits limitsFor(SubscriptionPlan plan, {bool samgyup = false}) =>
+\lib\core\services\feature_manager.dart:124: SubscriptionPlan.growth => samgyup ? _samgyupGrowthLimits : _growthLimits,
+\lib\core\services\feature_manager.dart:138: final bool configSamgyupEnabled; // business_configs.dining_mode == 'samgyup'
+\lib\core\services\feature_manager.dart:146: this.configSamgyupEnabled = false,
+\lib\core\services\feature_manager.dart:156: PlanLimits get limits => limitsFor(currentPlan, samgyup: configSamgyupEnabled);
+\lib\core\services\feature_manager.dart:199: case AppFeature.samgyup:
+\lib\core\services\feature_manager.dart:200: return configSamgyupEnabled &&
+\lib\core\services\feature_manager.dart:226: bool get isSamgyupMode => hasFeature(AppFeature.samgyup);
+\lib\core\services\local_db_service.dart:30: // v24 - Samgyup tables (superseded by v25)
+\lib\core\services\local_db_service.dart:31: // v25 - Samgyup tables rebuilt: centavo money, version, clock events, refills
+\lib\core\services\local_db_service.dart:49: import 'samgyup_local_schema.dart';
+\lib\core\services\local_db_service.dart:271: if (!cols.contains('line_kind')) {
+\lib\core\services\local_db_service.dart:273: "ALTER TABLE order_items ADD COLUMN line_kind TEXT NOT NULL DEFAULT 'item'",
+\lib\core\services\local_db_service.dart:276: if (!cols.contains('guest_package_id')) {
+\lib\core\services\local_db_service.dart:278: 'ALTER TABLE order_items ADD COLUMN guest_package_id TEXT',
+\lib\core\services\local_db_service.dart:649: await createSamgyupTables(db);
+\lib\core\services\local_db_service.dart:650: await verifySamgyupSchema(db);
+\lib\core\services\local_db_service.dart:1076: await migrateSamgyupToV25(db);
+\lib\core\services\local_db_service.dart:1575: 'line_kind': item.lineKind,
+\lib\core\services\local_db_service.dart:1576: 'guest_package_id': item.guestPackageId,
+\lib\core\services\local_db_service.dart:2047: ((r['line_kind'] as String?) ?? 'item') == 'item',
+\lib\core\services\local_db_service.dart:2049: final kind = (r['line_kind'] as String?) ?? 'item';
+\lib\core\services\local_db_service.dart:2053: guestPackageId: (r['guest_package_id'] as String?) ?? '',
+\lib\core\services\local_db_service.dart:2105: guestPackageId: r['guest_package_id'] as String?,
+\lib\core\services\local_db_service.dart:2613: await pruneSamgyupStale(
+\lib\core\services\samgyup_local_schema.dart:1: // lib/core/services/samgyup_local_schema.dart
+\lib\core\services\samgyup_local_schema.dart:3: // Local (SQLite) schema for Samgyup / unlimited-buffet mode. SCHEMA v25.
+\lib\core\services\samgyup_local_schema.dart:10: // guest_packages).
+\lib\core\services\samgyup_local_schema.dart:22: const kSamgyupLocalTables = <String>[
+\lib\core\services\samgyup_local_schema.dart:23: 'samgyup_packages',
+\lib\core\services\samgyup_local_schema.dart:24: 'samgyup_package_items',
+\lib\core\services\samgyup_local_schema.dart:25: 'samgyup_sessions',
+\lib\core\services\samgyup_local_schema.dart:26: 'samgyup_guest_packages',
+\lib\core\services\samgyup_local_schema.dart:27: 'samgyup_clock_events',
+\lib\core\services\samgyup_local_schema.dart:28: 'samgyup_refills',
+\lib\core\services\samgyup_local_schema.dart:32: const kSamgyupLegacyTables = <String>[
+\lib\core\services\samgyup_local_schema.dart:33: 'samgyup_session_guests',
+\lib\core\services\samgyup_local_schema.dart:34: 'samgyup_session_events',
+\lib\core\services\samgyup_local_schema.dart:38: 'samgyup_packages': {
+\lib\core\services\samgyup_local_schema.dart:45: 'samgyup_package_items': {
+\lib\core\services\samgyup_local_schema.dart:50: 'samgyup_sessions': {
+\lib\core\services\samgyup_local_schema.dart:55: 'samgyup_guest_packages': {
+\lib\core\services\samgyup_local_schema.dart:62: 'samgyup_clock_events': {
+\lib\core\services\samgyup_local_schema.dart:66: 'samgyup_refills': {
+\lib\core\services\samgyup_local_schema.dart:74: 'idx_samgyup_packages_business',
+\lib\core\services\samgyup_local_schema.dart:75: 'idx_samgyup_package_items_package',
+\lib\core\services\samgyup_local_schema.dart:76: 'idx_samgyup_sessions_one_open_per_table',
+\lib\core\services\samgyup_local_schema.dart:77: 'idx_samgyup_sessions_one_per_order',
+\lib\core\services\samgyup_local_schema.dart:78: 'idx_samgyup_sessions_business_started',
+\lib\core\services\samgyup_local_schema.dart:79: 'idx_samgyup_guest_packages_session',
+\lib\core\services\samgyup_local_schema.dart:80: 'idx_samgyup_clock_one_start_per_session',
+\lib\core\services\samgyup_local_schema.dart:81: 'idx_samgyup_clock_events_session',
+\lib\core\services\samgyup_local_schema.dart:82: 'idx_samgyup_refills_session_product',
+\lib\core\services\samgyup_local_schema.dart:83: 'idx_samgyup_refills_order',
+\lib\core\services\samgyup_local_schema.dart:87: /// older shape; always follow it with [verifySamgyupSchema].
+\lib\core\services\samgyup_local_schema.dart:88: Future<void> createSamgyupTables(Database db) async {
+\lib\core\services\samgyup_local_schema.dart:90: CREATE TABLE IF NOT EXISTS samgyup_packages (
+\lib\core\services\samgyup_local_schema.dart:111: 'CREATE INDEX IF NOT EXISTS idx_samgyup_packages_business '
+\lib\core\services\samgyup_local_schema.dart:112: 'ON samgyup_packages(business_id, sort_order)',
+\lib\core\services\samgyup_local_schema.dart:116: CREATE TABLE IF NOT EXISTS samgyup_package_items (
+\lib\core\services\samgyup_local_schema.dart:129: FOREIGN KEY (package_id) REFERENCES samgyup_packages(id)
+\lib\core\services\samgyup_local_schema.dart:133: 'CREATE INDEX IF NOT EXISTS idx_samgyup_package_items_package '
+\lib\core\services\samgyup_local_schema.dart:134: 'ON samgyup_package_items(package_id)',
+\lib\core\services\samgyup_local_schema.dart:138: CREATE TABLE IF NOT EXISTS samgyup_sessions (
+\lib\core\services\samgyup_local_schema.dart:161: 'CREATE UNIQUE INDEX IF NOT EXISTS idx_samgyup_sessions_one_open_per_table '
+\lib\core\services\samgyup_local_schema.dart:162: "ON samgyup_sessions(table_id) WHERE status = 'open' AND table_id IS NOT NULL",
+\lib\core\services\samgyup_local_schema.dart:165: 'CREATE UNIQUE INDEX IF NOT EXISTS idx_samgyup_sessions_one_per_order '
+\lib\core\services\samgyup_local_schema.dart:166: 'ON samgyup_sessions(order_id) WHERE order_id IS NOT NULL',
+\lib\core\services\samgyup_local_schema.dart:169: 'CREATE INDEX IF NOT EXISTS idx_samgyup_sessions_business_started '
+\lib\core\services\samgyup_local_schema.dart:170: 'ON samgyup_sessions(business_id, started_at)',
+\lib\core\services\samgyup_local_schema.dart:174: CREATE TABLE IF NOT EXISTS samgyup_guest_packages (
+\lib\core\services\samgyup_local_schema.dart:194: FOREIGN KEY (session_id) REFERENCES samgyup_sessions(id),
+\lib\core\services\samgyup_local_schema.dart:195: FOREIGN KEY (package_id) REFERENCES samgyup_packages(id)
+\lib\core\services\samgyup_local_schema.dart:199: 'CREATE INDEX IF NOT EXISTS idx_samgyup_guest_packages_session '
+\lib\core\services\samgyup_local_schema.dart:200: 'ON samgyup_guest_packages(session_id)',
+\lib\core\services\samgyup_local_schema.dart:204: CREATE TABLE IF NOT EXISTS samgyup_clock_events (
+\lib\core\services\samgyup_local_schema.dart:218: FOREIGN KEY (session_id) REFERENCES samgyup_sessions(id)
+\lib\core\services\samgyup_local_schema.dart:222: 'CREATE UNIQUE INDEX IF NOT EXISTS idx_samgyup_clock_one_start_per_session '
+\lib\core\services\samgyup_local_schema.dart:223: "ON samgyup_clock_events(session_id) WHERE event_type = 'start'",
+\lib\core\services\samgyup_local_schema.dart:226: 'CREATE INDEX IF NOT EXISTS idx_samgyup_clock_events_session '
+\lib\core\services\samgyup_local_schema.dart:227: 'ON samgyup_clock_events(session_id, occurred_at, id)',
+\lib\core\services\samgyup_local_schema.dart:231: CREATE TABLE IF NOT EXISTS samgyup_refills (
+\lib\core\services\samgyup_local_schema.dart:244: FOREIGN KEY (session_id) REFERENCES samgyup_sessions(id)
+\lib\core\services\samgyup_local_schema.dart:248: 'CREATE INDEX IF NOT EXISTS idx_samgyup_refills_session_product '
+\lib\core\services\samgyup_local_schema.dart:249: 'ON samgyup_refills(session_id, product_id)',
+\lib\core\services\samgyup_local_schema.dart:252: 'CREATE INDEX IF NOT EXISTS idx_samgyup_refills_order '
+\lib\core\services\samgyup_local_schema.dart:253: 'ON samgyup_refills(order_id)',
+\lib\core\services\samgyup_local_schema.dart:257: /// Drops every Samgyup table (v25 and v24 legacy). Children first.
+\lib\core\services\samgyup_local_schema.dart:258: Future<void> dropSamgyupTables(Database db) async {
+\lib\core\services\samgyup_local_schema.dart:260: 'samgyup_refills',
+\lib\core\services\samgyup_local_schema.dart:261: 'samgyup_clock_events',
+\lib\core\services\samgyup_local_schema.dart:262: 'samgyup_guest_packages',
+\lib\core\services\samgyup_local_schema.dart:263: 'samgyup_session_events', // v24 legacy
+\lib\core\services\samgyup_local_schema.dart:264: 'samgyup_session_guests', // v24 legacy
+\lib\core\services\samgyup_local_schema.dart:265: 'samgyup_package_items',
+\lib\core\services\samgyup_local_schema.dart:266: 'samgyup_sessions',
+\lib\core\services\samgyup_local_schema.dart:267: 'samgyup_packages',
+\lib\core\services\samgyup_local_schema.dart:275: /// Queued v24-era samgyup_* ops are deleted: no shipped code ever enqueued
+\lib\core\services\samgyup_local_schema.dart:278: Future<void> migrateSamgyupToV25(Database db) async {
+\lib\core\services\samgyup_local_schema.dart:280: "DELETE FROM sync_queue WHERE operation LIKE 'samgyup\\_%' ESCAPE '\\'",
+\lib\core\services\samgyup_local_schema.dart:283: debugPrint('[LocalDb] v25: purged $purged legacy samgyup sync entries');
+\lib\core\services\samgyup_local_schema.dart:285: await dropSamgyupTables(db);
+\lib\core\services\samgyup_local_schema.dart:286: await createSamgyupTables(db);
+\lib\core\services\samgyup_local_schema.dart:287: await verifySamgyupSchema(db);
+\lib\core\services\samgyup_local_schema.dart:288: debugPrint('[LocalDb] v25: samgyup tables rebuilt');
+\lib\core\services\samgyup_local_schema.dart:293: Future<void> verifySamgyupSchema(DatabaseExecutor db) async {
+\lib\core\services\samgyup_local_schema.dart:311: for (final t in kSamgyupLegacyTables) {
+\lib\core\services\samgyup_local_schema.dart:328: throw StateError('Samgyup local schema invalid: ${problems.join('; ')}');
+\lib\core\services\samgyup_local_schema.dart:333: Future<void> pruneSamgyupStale(
+\lib\core\services\samgyup_local_schema.dart:339: "SELECT id FROM samgyup_sessions WHERE business_id = ? "
+\lib\core\services\samgyup_local_schema.dart:344: "SELECT session_id FROM samgyup_clock_events "
+\lib\core\services\samgyup_local_schema.dart:346: "UNION SELECT session_id FROM samgyup_refills "
+\lib\core\services\samgyup_local_schema.dart:348: "UNION SELECT session_id FROM samgyup_guest_packages "
+\lib\core\services\samgyup_local_schema.dart:351: 'samgyup_refills',
+\lib\core\services\samgyup_local_schema.dart:352: 'samgyup_clock_events',
+\lib\core\services\samgyup_local_schema.dart:353: 'samgyup_guest_packages',
+\lib\core\services\samgyup_local_schema.dart:361: 'DELETE FROM samgyup_sessions WHERE id IN ($old)',
+\lib\core\services\samgyup_repository.dart:1: // lib/core/services/samgyup_repository.dart
+\lib\core\services\samgyup_repository.dart:3: // Local (SQLite) access for Samgyup mode.
+\lib\core\services\samgyup_repository.dart:9: // Payload rules (see samgyup_sync_ops.dart):
+\lib\core\services\samgyup_repository.dart:22: import '../models/samgyup.dart';
+\lib\core\services\samgyup_repository.dart:25: /// Bumped after every local Samgyup write and every pull merge. Providers
+\lib\core\services\samgyup_repository.dart:27: final samgyupRevisionProvider = StateProvider<int>((ref) => 0);
+\lib\core\services\samgyup_repository.dart:29: final samgyupRepositoryProvider = Provider<SamgyupRepository>(
+\lib\core\services\samgyup_repository.dart:30: (ref) => SamgyupRepository(ref.read(localDbServiceProvider)),
+\lib\core\services\samgyup_repository.dart:34: class SamgyupPackageItem {
+\lib\core\services\samgyup_repository.dart:44: const SamgyupPackageItem({
+\lib\core\services\samgyup_repository.dart:55: factory SamgyupPackageItem.fromMap(Map<String, dynamic> m) {
+\lib\core\services\samgyup_repository.dart:57: return SamgyupPackageItem(
+\lib\core\services\samgyup_repository.dart:70: class SamgyupRepository {
+\lib\core\services\samgyup_repository.dart:72: SamgyupRepository(this._local);
+\lib\core\services\samgyup_repository.dart:78: Future<List<SamgyupPackage>> getPackages(
+\lib\core\services\samgyup_repository.dart:84: 'samgyup_packages',
+\lib\core\services\samgyup_repository.dart:89: return rows.map(SamgyupPackage.fromMap).toList();
+\lib\core\services\samgyup_repository.dart:92: Future<List<SamgyupPackageItem>> getPackageItems(
+\lib\core\services\samgyup_repository.dart:98: 'samgyup_package_items',
+\lib\core\services\samgyup_repository.dart:103: return rows.map(SamgyupPackageItem.fromMap).toList();
+\lib\core\services\samgyup_repository.dart:107: Future<List<SamgyupPackageItem>> activeItemsForProduct(
+\lib\core\services\samgyup_repository.dart:113: 'samgyup_package_items',
+\lib\core\services\samgyup_repository.dart:117: return rows.map(SamgyupPackageItem.fromMap).toList();
+\lib\core\services\samgyup_repository.dart:120: Future<SamgyupSession?> _sessionWhere(String where, List<Object?> args) async {
+\lib\core\services\samgyup_repository.dart:123: 'samgyup_sessions',
+\lib\core\services\samgyup_repository.dart:129: return rows.isEmpty ? null : SamgyupSession.fromMap(rows.first);
+\lib\core\services\samgyup_repository.dart:132: Future<SamgyupSession?> sessionById(String id) =>
+\lib\core\services\samgyup_repository.dart:135: Future<SamgyupSession?> sessionForOrder(String orderId) =>
+\lib\core\services\samgyup_repository.dart:138: Future<SamgyupSession?> openSessionForTable(String tableId) =>
+\lib\core\services\samgyup_repository.dart:141: Future<List<SamgyupSession>> openSessions(String businessId) async {
+\lib\core\services\samgyup_repository.dart:144: 'samgyup_sessions',
+\lib\core\services\samgyup_repository.dart:149: return rows.map(SamgyupSession.fromMap).toList();
+\lib\core\services\samgyup_repository.dart:155: 'samgyup_guest_packages',
+\lib\core\services\samgyup_repository.dart:166: 'samgyup_clock_events',
+\lib\core\services\samgyup_repository.dart:176: 'samgyup_refills',
+\lib\core\services\samgyup_repository.dart:188: "SELECT DISTINCT guest_package_id AS g FROM order_items "
+\lib\core\services\samgyup_repository.dart:189: "WHERE order_id = ? AND line_kind = 'overtime' "
+\lib\core\services\samgyup_repository.dart:190: "AND guest_package_id IS NOT NULL",
+\lib\core\services\samgyup_repository.dart:198: Map<String, dynamic> _sessionRow(SamgyupSession s, String now) => {
+\lib\core\services\samgyup_repository.dart:225: /// samgyup_start_session entry. [session.orderId] is required (the tab
+\lib\core\services\samgyup_repository.dart:228: required SamgyupSession session,
+\lib\core\services\samgyup_repository.dart:238: await txn.insert('samgyup_sessions', _sessionRow(session, now));
+\lib\core\services\samgyup_repository.dart:240: await txn.insert('samgyup_guest_packages', _guestRow(g, now));
+\lib\core\services\samgyup_repository.dart:242: await txn.insert('samgyup_clock_events', _clockRow(startEvent, now));
+\lib\core\services\samgyup_repository.dart:245: operation: 'samgyup_start_session',
+\lib\core\services\samgyup_repository.dart:246: tableName: 'samgyup_sessions',
+\lib\core\services\samgyup_repository.dart:253: idempotencyKey: 'samgyup_start:${session.id}',
+\lib\core\services\samgyup_repository.dart:263: await txn.insert('samgyup_clock_events', _clockRow(e, now));
+\lib\core\services\samgyup_repository.dart:266: operation: 'samgyup_add_clock_event',
+\lib\core\services\samgyup_repository.dart:267: tableName: 'samgyup_clock_events',
+\lib\core\services\samgyup_repository.dart:270: idempotencyKey: 'samgyup_clock:${e.id}',
+\lib\core\services\samgyup_repository.dart:277: await txn.insert('samgyup_refills', {...r.toMap(), 'synced_at': null});
+\lib\core\services\samgyup_repository.dart:280: operation: 'samgyup_add_refill',
+\lib\core\services\samgyup_repository.dart:281: tableName: 'samgyup_refills',
+\lib\core\services\samgyup_repository.dart:284: idempotencyKey: 'samgyup_refill:${r.id}',
+\lib\core\services\samgyup_repository.dart:293: await txn.insert('samgyup_guest_packages', _guestRow(g, now));
+\lib\core\services\samgyup_repository.dart:296: operation: 'samgyup_assign_guest_package',
+\lib\core\services\samgyup_repository.dart:297: tableName: 'samgyup_guest_packages',
+\lib\core\services\samgyup_repository.dart:300: idempotencyKey: 'samgyup_gp:${g.id}',
+\lib\core\services\samgyup_repository.dart:311: 'samgyup_guest_packages',
+\lib\core\services\samgyup_repository.dart:319: 'samgyup_guest_packages',
+\lib\core\services\samgyup_repository.dart:326: operation: 'samgyup_update_guest_package',
+\lib\core\services\samgyup_repository.dart:327: tableName: 'samgyup_guest_packages',
+\lib\core\services\samgyup_repository.dart:335: idempotencyKey: 'samgyup_gp_off:$id',
+\lib\core\services\samgyup_repository.dart:351: 'samgyup_sessions',
+\lib\core\services\samgyup_repository.dart:361: 'samgyup_sessions',
+\lib\core\services\samgyup_repository.dart:373: operation: 'samgyup_close_session',
+\lib\core\services\samgyup_repository.dart:374: tableName: 'samgyup_sessions',
+\lib\core\services\samgyup_repository.dart:383: idempotencyKey: 'samgyup_close:$sessionId',
+\lib\core\services\samgyup_repository.dart:450: await put('samgyup_packages', p);
+\lib\core\services\samgyup_repository.dart:456: await put('samgyup_package_items', i);
+\lib\core\services\samgyup_repository.dart:473: 'samgyup_sessions',
+\lib\core\services\samgyup_repository.dart:480: debugPrint('[Samgyup] pull skipped $id: order $orderId clash');
+\lib\core\services\samgyup_repository.dart:486: 'samgyup_sessions',
+\lib\core\services\samgyup_repository.dart:493: debugPrint('[Samgyup] pull skipped $id: table $tableId clash');
+\lib\core\services\samgyup_repository.dart:499: 'samgyup_sessions',
+\lib\core\services\samgyup_repository.dart:509: await put('samgyup_sessions', s);
+\lib\core\services\samgyup_repository.dart:515: await put('samgyup_guest_packages', g);
+\lib\core\services\samgyup_repository.dart:519: await put('samgyup_clock_events', e);
+\lib\core\services\samgyup_repository.dart:523: await put('samgyup_refills', r);
+\lib\core\services\samgyup_service.dart:1: // lib/core/services/samgyup_service.dart
+\lib\core\services\samgyup_service.dart:3: // Samgyup business logic on top of the existing order, checkout, inventory
+\lib\core\services\samgyup_service.dart:5: // row (line_kind package / overtime / refill).
+\lib\core\services\samgyup_service.dart:9: //                     in the local DB + ONE queued samgyup_start_session
+\lib\core\services\samgyup_service.dart:20: // samgyup_clock.dart computes it (one clock, overtime per guest package).
+\lib\core\services\samgyup_service.dart:35: import '../models/samgyup.dart';
+\lib\core\services\samgyup_service.dart:42: import '../utils/samgyup_clock.dart';
+\lib\core\services\samgyup_service.dart:49: import 'samgyup_repository.dart';
+\lib\core\services\samgyup_service.dart:52: final samgyupServiceProvider = Provider<SamgyupService>(
+\lib\core\services\samgyup_service.dart:53: (ref) => SamgyupService(ref),
+\lib\core\services\samgyup_service.dart:57: class SamgyupException implements Exception {
+\lib\core\services\samgyup_service.dart:59: const SamgyupException(this.message);
+\lib\core\services\samgyup_service.dart:65: final SamgyupPackage package;
+\lib\core\services\samgyup_service.dart:111: class SamgyupService {
+\lib\core\services\samgyup_service.dart:113: SamgyupService(this._ref);
+\lib\core\services\samgyup_service.dart:115: SamgyupRepository get _repo => _ref.read(samgyupRepositoryProvider);
+\lib\core\services\samgyup_service.dart:122: if (id == null) throw const SamgyupException('No business profile found.');
+\lib\core\services\samgyup_service.dart:128: if (s == null) throw const SamgyupException('Unlock with your PIN first.');
+\lib\core\services\samgyup_service.dart:135: Future<SamgyupSession> _openSession(String sessionId) async {
+\lib\core\services\samgyup_service.dart:138: throw const SamgyupException('Session not found on this device.');
+\lib\core\services\samgyup_service.dart:140: if (!s.isOpen) throw const SamgyupException('This session is already closed.');
+\lib\core\services\samgyup_service.dart:144: String _orderIdOf(SamgyupSession s) =>
+\lib\core\services\samgyup_service.dart:145: s.orderId ?? (throw const SamgyupException('Session has no bill yet.'));
+\lib\core\services\samgyup_service.dart:163: _ref.read(samgyupRevisionProvider.notifier).state++;
+\lib\core\services\samgyup_service.dart:164: EventBus.instance.emit(AppEvents.samgyupSessionChanged, {
+\lib\core\services\samgyup_service.dart:189: entityType: 'samgyup_session',
+\lib\core\services\samgyup_service.dart:199: Future<SamgyupSession> startSession({
+\lib\core\services\samgyup_service.dart:205: throw const SamgyupException('Add at least one guest and package.');
+\lib\core\services\samgyup_service.dart:209: if (!_ref.read(featureManagerProvider).isSamgyupMode) {
+\lib\core\services\samgyup_service.dart:210: throw const SamgyupException('Samgyup mode is not enabled.');
+\lib\core\services\samgyup_service.dart:215: if (tableId == null) throw SamgyupException('Table $tableName not found.');
+\lib\core\services\samgyup_service.dart:219: throw SamgyupException('Table $tableName is already in use.');
+\lib\core\services\samgyup_service.dart:236: throw SamgyupException('${e.message}');
+\lib\core\services\samgyup_service.dart:244: debugPrint('[Samgyup] shift lookup failed, session unstamped: $e');
+\lib\core\services\samgyup_service.dart:259: final session = SamgyupSession(
+\lib\core\services\samgyup_service.dart:298: AuditAction.samgyupSession,
+\lib\core\services\samgyup_service.dart:299: 'Started Samgyup session at Table $tableName '
+\lib\core\services\samgyup_service.dart:314: required SamgyupPackage package,
+\lib\core\services\samgyup_service.dart:322: throw const SamgyupException(
+\lib\core\services\samgyup_service.dart:337: throw SamgyupException('${e.message}');
+\lib\core\services\samgyup_service.dart:353: throw SamgyupException(res.errorMessage ?? 'Could not add the package.');
+\lib\core\services\samgyup_service.dart:357: AuditAction.samgyupSession,
+\lib\core\services\samgyup_service.dart:388: throw const SamgyupException('The timer is not running.');
+\lib\core\services\samgyup_service.dart:391: throw const SamgyupException('The timer is not paused.');
+\lib\core\services\samgyup_service.dart:395: throw const SamgyupException('The timer has already ended.');
+\lib\core\services\samgyup_service.dart:398: throw const SamgyupException('Enter the extra minutes.');
+\lib\core\services\samgyup_service.dart:403: throw const SamgyupException('The timer is not active.');
+\lib\core\services\samgyup_service.dart:406: throw const SamgyupException('The timer starts with the session.');
+\lib\core\services\samgyup_service.dart:422: _ref.read(samgyupRevisionProvider.notifier).state++;
+\lib\core\services\samgyup_service.dart:423: EventBus.instance.emit(AppEvents.samgyupClockChanged, {
+\lib\core\services\samgyup_service.dart:428: AuditAction.samgyupClock,
+\lib\core\services\samgyup_service.dart:513: if (quantity <= 0) throw const SamgyupException('Quantity must be 1 or more.');
+\lib\core\services\samgyup_service.dart:519: throw const SamgyupException(
+\lib\core\services\samgyup_service.dart:526: throw SamgyupException(
+\lib\core\services\samgyup_service.dart:533: throw SamgyupException(
+\lib\core\services\samgyup_service.dart:551: throw SamgyupException(res.errorMessage ?? 'Could not send the refill.');
+\lib\core\services\samgyup_service.dart:570: debugPrint('[Samgyup] refill row failed after bill line landed: $e');
+\lib\core\services\samgyup_service.dart:571: throw const SamgyupException(
+\lib\core\services\samgyup_service.dart:578: AuditAction.samgyupRefill,
+\lib\core\services\samgyup_service.dart:620: throw const SamgyupException('The timer never started.');
+\lib\core\services\samgyup_service.dart:663: throw SamgyupException(
+\lib\core\services\samgyup_service.dart:670: AuditAction.samgyupOvertime,
+\lib\core\services\samgyup_service.dart:695: return 'The Samgyup timer is still running. Tap "Stop & bill" on the '
+\lib\core\services\samgyup_service.dart:713: return 'This table has an active Samgyup session. Open the table and use '
+\lib\core\services\samgyup_service.dart:730: debugPrint('[Samgyup] closeAfterPayment failed (non-fatal): $e');
+\lib\core\services\samgyup_service.dart:748: debugPrint('[Samgyup] cancelForVoidedOrder failed (non-fatal): $e');
+\lib\core\services\samgyup_sync_ops.dart:1: // lib/core/services/samgyup_sync_ops.dart
+\lib\core\services\samgyup_sync_ops.dart:3: // Sync-queue operations for Samgyup mode (Supabase schema v2).
+\lib\core\services\samgyup_sync_ops.dart:5: //   _conflictKey  -> isSamgyupOp(op) ? samgyupConflictKey(entry)
+\lib\core\services\samgyup_sync_ops.dart:6: //   _replay       -> isSamgyupOp(op) ? replaySamgyupOp(...)
+\lib\core\services\samgyup_sync_ops.dart:20: //   samgyup_start_session         (session id)  session row + 'guests' list
+\lib\core\services\samgyup_sync_ops.dart:22: //   samgyup_assign_guest_package  (guest pkg id) insert; needs 'session_id'
+\lib\core\services\samgyup_sync_ops.dart:23: //   samgyup_update_guest_package  (guest pkg id) 'expected_version' + 'changes'
+\lib\core\services\samgyup_sync_ops.dart:25: //   samgyup_add_clock_event       (event id)    insert; needs 'session_id'
+\lib\core\services\samgyup_sync_ops.dart:26: //   samgyup_add_refill            (refill id)   insert; needs 'session_id'
+\lib\core\services\samgyup_sync_ops.dart:27: //   samgyup_close_session         (session id)  'expected_version', 'status'
+\lib\core\services\samgyup_sync_ops.dart:29: //   samgyup_upsert_package        (package id)  package row (+ 'items' if the item
+\lib\core\services\samgyup_sync_ops.dart:36: // An op that omits order_id lands on samgyup_session:<id> and may run in
+\lib\core\services\samgyup_sync_ops.dart:46: const Set<String> kSamgyupOps = {
+\lib\core\services\samgyup_sync_ops.dart:47: 'samgyup_start_session',
+\lib\core\services\samgyup_sync_ops.dart:48: 'samgyup_assign_guest_package',
+\lib\core\services\samgyup_sync_ops.dart:49: 'samgyup_update_guest_package',
+\lib\core\services\samgyup_sync_ops.dart:50: 'samgyup_add_clock_event',
+\lib\core\services\samgyup_sync_ops.dart:51: 'samgyup_add_refill',
+\lib\core\services\samgyup_sync_ops.dart:52: 'samgyup_close_session',
+\lib\core\services\samgyup_sync_ops.dart:53: 'samgyup_upsert_package',
+\lib\core\services\samgyup_sync_ops.dart:56: bool isSamgyupOp(String op) => kSamgyupOps.contains(op);
+\lib\core\services\samgyup_sync_ops.dart:60: 'samgyup_assign_guest_package',
+\lib\core\services\samgyup_sync_ops.dart:61: 'samgyup_update_guest_package',
+\lib\core\services\samgyup_sync_ops.dart:62: 'samgyup_add_clock_event',
+\lib\core\services\samgyup_sync_ops.dart:63: 'samgyup_add_refill',
+\lib\core\services\samgyup_sync_ops.dart:77: String samgyupConflictKey(Map<String, dynamic> entry) {
+\lib\core\services\samgyup_sync_ops.dart:81: if (op == 'samgyup_upsert_package') return 'samgyup_pkg:$recordId';
+\lib\core\services\samgyup_sync_ops.dart:91: return 'samgyup_session:$sessionId';
+\lib\core\services\samgyup_sync_ops.dart:94: Future<void> replaySamgyupOp(
+\lib\core\services\samgyup_sync_ops.dart:102: throw StateError('samgyup_payload_invalid:$op:session_id');
+\lib\core\services\samgyup_sync_ops.dart:106: case 'samgyup_start_session':
+\lib\core\services\samgyup_sync_ops.dart:110: await _insertOnce(client, 'samgyup_sessions', {
+\lib\core\services\samgyup_sync_ops.dart:129: .from('samgyup_guest_packages')
+\lib\core\services\samgyup_sync_ops.dart:140: await _insertOnce(client, 'samgyup_clock_events', {
+\lib\core\services\samgyup_sync_ops.dart:146: case 'samgyup_assign_guest_package':
+\lib\core\services\samgyup_sync_ops.dart:147: await _insertOnce(client, 'samgyup_guest_packages', {
+\lib\core\services\samgyup_sync_ops.dart:152: case 'samgyup_update_guest_package':
+\lib\core\services\samgyup_sync_ops.dart:155: 'samgyup_guest_packages',
+\lib\core\services\samgyup_sync_ops.dart:161: case 'samgyup_add_clock_event':
+\lib\core\services\samgyup_sync_ops.dart:162: await _insertOnce(client, 'samgyup_clock_events', {
+\lib\core\services\samgyup_sync_ops.dart:167: case 'samgyup_add_refill':
+\lib\core\services\samgyup_sync_ops.dart:168: await _insertOnce(client, 'samgyup_refills', {
+\lib\core\services\samgyup_sync_ops.dart:173: case 'samgyup_close_session':
+\lib\core\services\samgyup_sync_ops.dart:176: throw StateError('samgyup_payload_invalid:close_session:status=$status');
+\lib\core\services\samgyup_sync_ops.dart:180: throw StateError('samgyup_payload_invalid:close_session:ended_at');
+\lib\core\services\samgyup_sync_ops.dart:184: 'samgyup_sessions',
+\lib\core\services\samgyup_sync_ops.dart:194: case 'samgyup_upsert_package':
+\lib\core\services\samgyup_sync_ops.dart:200: await _insertOnce(client, 'samgyup_packages', {...row, 'id': recordId});
+\lib\core\services\samgyup_sync_ops.dart:204: 'samgyup_packages',
+\lib\core\services\samgyup_sync_ops.dart:213: throw UnsupportedError('Unknown samgyup sync operation: $op');
+\lib\core\services\samgyup_sync_ops.dart:224: throw StateError('samgyup_payload_invalid:changes');
+\lib\core\services\samgyup_sync_ops.dart:246: if (out.isEmpty) throw StateError('samgyup_payload_invalid:no_editable_fields');
+\lib\core\services\samgyup_sync_ops.dart:265: throw StateError('samgyup_payload_invalid:expected_version');
+\lib\core\services\samgyup_sync_ops.dart:278: throw StateError('samgyup_row_missing_on_server:$table:$id');
+\lib\core\services\samgyup_sync_ops.dart:280: if (samgyupAlreadyApplied(current, changes)) {
+\lib\core\services\samgyup_sync_ops.dart:295: bool samgyupAlreadyApplied(
+\lib\core\services\samgyup_sync_ops.dart:320: .from('samgyup_package_items')
+\lib\core\services\samgyup_sync_ops.dart:335: await _insertOnce(client, 'samgyup_package_items', row);
+\lib\core\services\samgyup_sync_ops.dart:338: .from('samgyup_package_items')
+\lib\core\services\samgyup_sync_ops.dart:350: .from('samgyup_package_items')
+\lib\core\services\samgyup_sync_service.dart:1: // lib/core/services/samgyup_sync_service.dart
+\lib\core\services\samgyup_sync_service.dart:3: // Pull side of Samgyup sync: Supabase -> SQLite, so every device sees the
+\lib\core\services\samgyup_sync_service.dart:8: //   * Realtime needs the six samgyup_* tables in the supabase_realtime
+\lib\core\services\samgyup_sync_service.dart:10: //   * Start it only in Samgyup mode: ref.watch(samgyupSyncProvider) from
+\lib\core\services\samgyup_sync_service.dart:11: //     SamgyupHome.
+\lib\core\services\samgyup_sync_service.dart:24: import 'samgyup_repository.dart';
+\lib\core\services\samgyup_sync_service.dart:31: final samgyupSyncProvider = Provider<SamgyupSyncController>((ref) {
+\lib\core\services\samgyup_sync_service.dart:33: final c = SamgyupSyncController(ref, businessId);
+\lib\core\services\samgyup_sync_service.dart:43: class SamgyupSyncController {
+\lib\core\services\samgyup_sync_service.dart:52: SamgyupSyncController(this._ref, this._businessId);
+\lib\core\services\samgyup_sync_service.dart:85: .channel('samgyup_$_businessId');
+\lib\core\services\samgyup_sync_service.dart:87: 'samgyup_packages',
+\lib\core\services\samgyup_sync_service.dart:88: 'samgyup_package_items',
+\lib\core\services\samgyup_sync_service.dart:89: 'samgyup_sessions',
+\lib\core\services\samgyup_sync_service.dart:90: 'samgyup_guest_packages',
+\lib\core\services\samgyup_sync_service.dart:91: 'samgyup_clock_events',
+\lib\core\services\samgyup_sync_service.dart:92: 'samgyup_refills',
+\lib\core\services\samgyup_sync_service.dart:108: debugPrint('[Samgyup] realtime subscribe failed: $e');
+\lib\core\services\samgyup_sync_service.dart:146: await c.from('samgyup_packages').select().eq('business_id', businessId),
+\lib\core\services\samgyup_sync_service.dart:150: .from('samgyup_package_items')
+\lib\core\services\samgyup_sync_service.dart:156: .from('samgyup_sessions')
+\lib\core\services\samgyup_sync_service.dart:163: .from('samgyup_sessions')
+\lib\core\services\samgyup_sync_service.dart:173: .read(samgyupRepositoryProvider)
+\lib\core\services\samgyup_sync_service.dart:178: guestPackages: await _byIds(c, 'samgyup_guest_packages', ids),
+\lib\core\services\samgyup_sync_service.dart:179: clockEvents: await _byIds(c, 'samgyup_clock_events', ids),
+\lib\core\services\samgyup_sync_service.dart:180: refills: await _byIds(c, 'samgyup_refills', ids),
+\lib\core\services\samgyup_sync_service.dart:184: _ref.read(samgyupRevisionProvider.notifier).state++;
+\lib\core\services\samgyup_sync_service.dart:190: debugPrint('[Samgyup] pull failed: $e\n$s');
+\lib\core\services\sync_conflict_exception.dart:3: // Own file so samgyup_sync_ops.dart can throw it without importing
+\lib\core\services\sync_conflict_exception.dart:4: // sync_queue_service.dart (which imports samgyup_sync_ops.dart).
+\lib\core\services\sync_queue_service.dart:22: import 'samgyup_sync_ops.dart';
+\lib\core\services\sync_queue_service.dart:230: if (isSamgyupOp(op)) return samgyupConflictKey(entry);
+\lib\core\services\sync_queue_service.dart:712: if (isSamgyupOp(op)) {
+\lib\core\services\sync_queue_service.dart:713: await replaySamgyupOp(_client, op, recordId, payload, idemKey);
+\lib\core\utils\money.dart:3: // Integer-centavo money. All Samgyup amounts use this type; never convert to
+\lib\core\utils\samgyup_clock.dart:1: // lib/core/utils/samgyup_clock.dart
+\lib\core\utils\samgyup_clock.dart:20: import '../models/samgyup.dart';
+\lib\features\auth\auth_provider.dart:200: 'enable_barcode_scanner, enable_kitchen_display, enable_table_management, low_stock_threshold, dining_mode',
+\lib\features\auth\auth_provider.dart:248: configSamgyupEnabled: config?['dining_mode'] == 'samgyup',
+\lib\features\auth\auth_provider.dart:382: String diningMode = 'standard',
+\lib\features\auth\auth_provider.dart:386: if (diningMode != 'standard' && diningMode != 'samgyup') {
+\lib\features\auth\auth_provider.dart:389: if (diningMode == 'samgyup' &&
+\lib\features\auth\auth_provider.dart:391: throw Exception('Samgyup requires a restaurant on Growth or Pro.');
+\lib\features\auth\auth_provider.dart:473: 'dining_mode': diningMode,
+\lib\features\auth\business_type_screen.dart:41: type: 'samgyup',
+\lib\features\auth\business_type_screen.dart:42: label: 'Samgyup / Korean BBQ',
+\lib\features\auth\business_type_screen.dart:80: final isSamgyup = _selectedType == 'samgyup';
+\lib\features\auth\business_type_screen.dart:81: // Samgyup is stored as a restaurant business with dining_mode = 'samgyup'.
+\lib\features\auth\business_type_screen.dart:83: isSamgyup ? 'restaurant' : _selectedType;
+\lib\features\auth\business_type_screen.dart:84: ref.read(pendingDiningModeProvider.notifier).state =
+\lib\features\auth\business_type_screen.dart:85: isSamgyup ? 'samgyup' : 'standard';
+\lib\features\auth\plan_picker_screen.dart:23: late final bool _isSamgyup;
+\lib\features\auth\plan_picker_screen.dart:29: _isSamgyup = ref.read(pendingDiningModeProvider) == 'samgyup';
+\lib\features\auth\plan_picker_screen.dart:36: !_isSamgyup
+\lib\features\auth\plan_picker_screen.dart:95: diningMode: ref.read(pendingDiningModeProvider) ?? 'standard',
+\lib\features\auth\plan_picker_screen.dart:103: ref.read(pendingDiningModeProvider.notifier).state = null;
+\lib\features\auth\plan_picker_screen.dart:132: if (!_isSamgyup)
+\lib\features\auth\plan_picker_screen.dart:138: _isSamgyup
+\lib\features\auth\register_screen.dart:23: final pendingDiningModeProvider = StateProvider<String?>((ref) => null);
+\lib\features\kitchen\kitchen_screen.dart:155: final k = r['line_kind'] as String? ?? 'item';
+\lib\features\orders\orders_screen.dart:24: import '../../core/services/samgyup_service.dart';
+\lib\features\orders\orders_screen.dart:672: : 'Samgyup package, overtime and refill lines can\'t be voided individually.',
+\lib\features\orders\orders_screen.dart:1036: .read(samgyupServiceProvider)
+\lib\features\pos\pos_screen.dart:20: import '../samgyup/samgyup_home.dart';
+\lib\features\pos\pos_screen.dart:188: fm.isSamgyupMode
+\lib\features\pos\pos_screen.dart:189: ? SamgyupHome(
+\lib\features\reports\discount_report_math.dart:10: //   line_kind        'item' | 'package' | 'overtime' | 'refill'
+\lib\features\reports\discount_report_math.dart:16: /// Free refills under a Samgyup package. Stored as a normal line with a 100%
+\lib\features\reports\discount_report_math.dart:17: /// discount and line_kind = 'refill' (see CartItem.refill).
+\lib\features\reports\discount_report_math.dart:55: final kind = raw['line_kind'] as String? ?? 'item';
+\lib\features\reports\reports_providers.dart:739: 'unit_price, discount_amount, discount_type, line_kind, '
+\lib\features\samgyup\samgyup_home.dart:1: //lib/features/samgyup/samgyup_home.dart
+\lib\features\samgyup\samgyup_home.dart:5: import '../../core/models/samgyup.dart';
+\lib\features\samgyup\samgyup_home.dart:8: import '../../core/services/samgyup_repository.dart';
+\lib\features\samgyup\samgyup_home.dart:9: import '../../core/services/samgyup_service.dart';
+\lib\features\samgyup\samgyup_home.dart:11: import '../../core/services/samgyup_sync_service.dart';
+\lib\features\samgyup\samgyup_home.dart:13: /// TEMPORARY test bar. Delete when the real Samgyup UI exists.
+\lib\features\samgyup\samgyup_home.dart:14: class SamgyupDevBar extends ConsumerWidget {
+\lib\features\samgyup\samgyup_home.dart:15: const SamgyupDevBar({super.key});
+\lib\features\samgyup\samgyup_home.dart:34: final svc = ref.read(samgyupServiceProvider);
+\lib\features\samgyup\samgyup_home.dart:35: final repo = ref.read(samgyupRepositoryProvider);
+\lib\features\samgyup\samgyup_home.dart:37: Future<SamgyupSession> openSession() async {
+\lib\features\samgyup\samgyup_home.dart:46: throw const SamgyupException('No open session.');
+\lib\features\samgyup\samgyup_home.dart:55: if (table == null) throw const SamgyupException('Select a table first.');
+\lib\features\samgyup\samgyup_home.dart:58: if (pkgs.isEmpty) throw const SamgyupException('No packages in local DB.');
+\lib\features\samgyup\samgyup_home.dart:72: if (items.isEmpty) throw const SamgyupException('Package has no items.');
+\lib\features\samgyup\samgyup_home.dart:92: class SamgyupHome extends ConsumerStatefulWidget {
+\lib\features\samgyup\samgyup_home.dart:94: const SamgyupHome({super.key, required this.quickSale});
+\lib\features\samgyup\samgyup_home.dart:97: ConsumerState<SamgyupHome> createState() => _SamgyupHomeState();
+\lib\features\samgyup\samgyup_home.dart:100: class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
+\lib\features\samgyup\samgyup_home.dart:105: ref.watch(samgyupSyncProvider); // starts pull + realtime
+\lib\features\samgyup\samgyup_home.dart:131: if (!_quick) const Padding(padding: EdgeInsets.all(8), child: SamgyupDevBar()),
+
+
+===== INTEGRATION POINTS =====
+
+
+lib\core\services\checkout_service.dart:4:import 'package:flutter/material.dart';
+lib\core\services\checkout_service.dart:5:import 'package:flutter_riverpod/flutter_riverpod.dart';
+lib\core\services\checkout_service.dart:24:import 'samgyup_service.dart';
+lib\core\services\checkout_service.dart:159:      final samgyupWhy = await _ref
+lib\core\services\checkout_service.dart:160:          .read(samgyupServiceProvider)
+lib\core\services\checkout_service.dart:162:      if (samgyupWhy != null) return 
+CheckoutResult.error(samgyupWhy);
+lib\core\services\checkout_service.dart:193:          
+_ref.read(featureManagerProvider).isSamgyupMode) {
+lib\core\services\checkout_service.dart:197:              .read(samgyupServiceProvider)
+lib\core\services\checkout_service.dart:331:    await 
+_ref.read(samgyupServiceProvider).closeAfterPayment(order.id);
+lib\core\services\checkout_service.dart:368:                    ? 'Thank you for dining with us!'
+lib\features\pos\pos_screen.dart:2:import 'package:flutter/material.dart';
+lib\features\pos\pos_screen.dart:3:import 'package:flutter_riverpod/flutter_riverpod.dart';
+lib\features\pos\pos_screen.dart:20:import '../samgyup/samgyup_home.dart';
+lib\features\pos\pos_screen.dart:32:import 'package:flutter/services.dart';
+lib\features\pos\pos_screen.dart:33:import 'package:mobile_scanner/mobile_scanner.dart';
+lib\features\pos\pos_screen.dart:34:import 'package:collection/collection.dart';
+lib\features\pos\pos_screen.dart:188:              fm.isSamgyupMode
+lib\features\pos\pos_screen.dart:189:                  ? SamgyupHome(
+lib\core\providers\order_provider.dart:6:import 'package:flutter/foundation.dart';
+lib\core\providers\order_provider.dart:7:import 'package:flutter_riverpod/flutter_riverpod.dart';
+lib\core\providers\order_provider.dart:8:import 'package:supabase_flutter/supabase_flutter.dart';
+lib\core\providers\order_provider.dart:9:import 'package:uuid/uuid.dart';
+lib\core\providers\order_provider.dart:48:      if (kind == 'package' || kind == 'overtime') {
+lib\core\providers\order_provider.dart:51:          guestPackageId: row['guest_package_id'] as 
+String? ?? '',
+lib\core\providers\order_provider.dart:94:        guestPackageId: row['guest_package_id'] as String?,
+lib\core\providers\order_provider.dart:1722:          'guest_package_id': i == 0 ? 
+item.guestPackageId : null,
+lib\features\tables\floor_plan_view.dart:2:import 'package:flutter/material.dart';
+lib\features\tables\floor_plan_view.dart:3:import 'package:flutter_riverpod/flutter_riverpod.dart';
+lib\features\tables\open_tab_provider.dart:1:import 'package:flutter_riverpod/flutter_riverpod.dart';
+lib\features\tables\table_provider.dart:1:import 'package:flutter_riverpod/flutter_riverpod.dart';
+lib\features\tables\table_provider.dart:2:import 'package:supabase_flutter/supabase_flutter.dart';
+lib\features\tables\table_provider.dart:4:import 'package:flutter/foundation.dart';
+lib\features\tables\table_selector.dart:1:import 'package:flutter/material.dart';
+lib\features\tables\table_selector.dart:2:import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+
+
+
+===== DIFF: checkout_service, order_provider, sync_queue_service, local_db_service =====
+
+diff --git a/lib/core/providers/order_provider.dart b/lib/core/providers/order_provider.dart
+index 6718241..0b66b7f 100644
+--- a/lib/core/providers/order_provider.dart
++++ b/lib/core/providers/order_provider.dart
+@@ -1,4 +1,6 @@
+ // lib/core/providers/order_provider.dart
++import '../utils/keyed_lock.dart';
++import '../utils/round_allocator.dart';
+ import 'dart:async';
+ 
+ import 'package:flutter/foundation.dart';
+@@ -330,6 +332,12 @@ class AlreadyPaidException implements Exception {
+       'This order was already paid (possibly on another device).';
+ }
+ 
++class OrderCancelledException implements Exception {
++  @override
++  String toString() =>
++      'This order was voided, so it cannot be paid. Start a new order.';
++}
++
+ class AppendResult {
+   final int round;
+   final bool queued; // true = saved locally, waiting to sync
+@@ -597,15 +605,35 @@ class OrderService {
+ 
+   /// Appends [items] as a new round on an existing unpaid order.
+   /// Works offline: writes locally, then syncs now or queues for later.
++  static final KeyedLock _appendLock = KeyedLock();
++
+   Future<AppendResult> appendItems({
+     required String orderId,
+     required String businessId,
+     required List<CartItem> items,
+     double taxRate = 0.0,
+     bool reopenForKitchen = false,
++  }) => _appendLock.run(
++    orderId,
++    () => _appendItemsUnlocked(
++      orderId: orderId,
++      businessId: businessId,
++      items: items,
++      taxRate: taxRate,
++      reopenForKitchen: reopenForKitchen,
++    ),
++  );
++
++  Future<AppendResult> _appendItemsUnlocked({
++    required String orderId,
++    required String businessId,
++    required List<CartItem> items,
++    double taxRate = 0.0,
++    bool reopenForKitchen = false,
+   }) async {
+     _requireAccess();
+-    var paid = false, cancelled = false, maxRound = 1, checked = false;
++    var paid = false, cancelled = false, checked = false;
++    var serverItemMax = 0, serverTicketMax = 0;
+ 
+     final insertPending = await _local.isOrderPendingSync(orderId);
+     if (_isOnline && !insertPending) {
+@@ -624,7 +652,16 @@ class OrderService {
+             .eq('order_id', orderId)
+             .order('round', ascending: false)
+             .limit(1);
+-        if ((r as List).isNotEmpty) maxRound = r.first['round'] as int;
++        if ((r as List).isNotEmpty) serverItemMax = r.first['round'] as int;
++        // A round that already has a kitchen ticket is used, even if every
++        // line in it was voided. Otherwise the number gets reused.
++        final t = await _client
++            .from('kitchen_tickets')
++            .select('round')
++            .eq('order_id', orderId)
++            .order('round', ascending: false)
++            .limit(1);
++        if ((t as List).isNotEmpty) serverTicketMax = t.first['round'] as int;
+         checked = true;
+       } catch (e) {
+         if (!isNetworkError(e)) rethrow;
+@@ -637,12 +674,15 @@ class OrderService {
+       paid = info.paid;
+       cancelled = info.cancelled;
+     }
+-    // Local may hold rounds the server hasn't received yet.
+-    if (info != null && info.maxRound > maxRound) maxRound = info.maxRound;
++
+     if (paid) throw Exception('This order is already paid.');
+     if (cancelled) throw Exception('This order was cancelled.');
+ 
+-    final round = maxRound + 1;
++    final round = nextRound(
++      serverItemMax: serverItemMax,
++      serverTicketMax: serverTicketMax,
++      localMax: info?.maxRound ?? 0,
++    );
+     final addSubtotal = items.fold<double>(0, (s, i) => s + i.total);
+     final addTax = addSubtotal * taxRate;
+ 
+@@ -816,6 +856,19 @@ class OrderService {
+     });
+   }
+ 
++    Future<Exception> _whyNotPayable(String orderId) async {
++    final cur =
++        await _client
++            .from('orders')
++            .select('status, paid_at')
++            .eq('id', orderId)
++            .maybeSingle();
++    if (cur != null && cur['paid_at'] == null && cur['status'] == 'cancelled') {
++      return OrderCancelledException();
++    }
++    return AlreadyPaidException();
++  }
++
+   // ΓöÇΓöÇ Process payment ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+ 
+   Future<void> processPayment({
+@@ -861,8 +914,9 @@ class OrderService {
+             })
+             .eq('id', orderId)
+             .isFilter('paid_at', null) // only if nobody paid it first
++            .neq('status', 'cancelled') // and it wasn't voided meanwhile
+             .select('id');
+-        if ((updated as List).isEmpty) throw AlreadyPaidException();
++        if ((updated as List).isEmpty) throw await _whyNotPayable(orderId);
+ 
+         await _local.updateOrderPayment(
+           orderId: orderId,
+@@ -873,7 +927,7 @@ class OrderService {
+         );
+         return;
+       } catch (e) {
+-        if (e is AlreadyPaidException) rethrow;
++        if (e is AlreadyPaidException || e is OrderCancelledException) rethrow;
+         debugPrint('[OrderService] processPayment online failed, queuing: $e');
+       }
+     }
+@@ -955,14 +1009,7 @@ class OrderService {
+ 
+     final rows = orderPayments.map((p) => p.toMap()).toList();
+ 
+-    // Local write first ΓÇö same pattern as processPayment.
+-    await _local.insertOrderPayments(
+-      rows,
+-      orderId: orderId,
+-      primaryMethod: primary.method,
+-      amountTendered: cashTendered,
+-      changeAmount: changeAmount,
+-    );
++
+ 
+     final insertPending = await _local.isOrderPendingSync(orderId);
+     if (_isOnline && !insertPending) {
+@@ -979,18 +1026,33 @@ class OrderService {
+             })
+             .eq('id', orderId)
+             .isFilter('paid_at', null)
++            .neq('status', 'cancelled')
+             .select('id');
+-        if ((paidRows as List).isEmpty) throw AlreadyPaidException();
++        if ((paidRows as List).isEmpty) throw await _whyNotPayable(orderId);
+         await _client.from('order_payments').upsert(rows, onConflict: 'id');
++        await _local.insertOrderPayments(
++          rows,
++          orderId: orderId,
++          primaryMethod: primary.method,
++          amountTendered: cashTendered,
++          changeAmount: changeAmount,
++        );
+         return orderPayments;
+       } catch (e) {
+-        if (e is AlreadyPaidException) rethrow;
++        if (e is AlreadyPaidException || e is OrderCancelledException) rethrow;
+         debugPrint(
+           '[OrderService] processSplitPayment online failed, queuing: $e',
+         );
+       }
+     }
+ 
++    await _local.insertOrderPayments(
++      rows,
++      orderId: orderId,
++      primaryMethod: primary.method,
++      amountTendered: cashTendered,
++      changeAmount: changeAmount,
++    );
+     await _syncQueue.enqueue(
+       operation: 'process_split_payment',
+       tableName: 'order_payments',
+@@ -1059,6 +1121,10 @@ class OrderService {
+     final voidId = const Uuid().v4();
+     final subtotal = unitPrice * quantity;
+     final now = DateTime.now();
++        final payInfo = await _local.getOrderAppendInfo(orderId);
++    if (payInfo != null && payInfo.paid) {
++      throw Exception('Paid orders cannot be voided.');
++    }
+ 
+     // 1. Persist locally ΓÇö atomic transaction: insert void, delete item,
+     //    recalculate order totals (or cancel if last item).
+@@ -1272,6 +1338,13 @@ class OrderService {
+     _requireAccess();
+     final now = DateTime.now();
+ 
++    // A repeat void (double tap) must not reverse stock or write void rows
++    // a second time.
++    final voidInfo = await _local.getOrderAppendInfo(orderId);
++    if (voidInfo != null && voidInfo.paid) {
++      throw Exception('Paid orders cannot be voided.');
++    }
++
+     // 1. Cancel locally
+     await _local.markOrderStatus(orderId, OrderStatus.cancelled);
+ 
+diff --git a/lib/core/services/checkout_service.dart b/lib/core/services/checkout_service.dart
+index f55787f..c9ef575 100644
+--- a/lib/core/services/checkout_service.dart
++++ b/lib/core/services/checkout_service.dart
+@@ -61,6 +61,7 @@ class CheckoutService {
+             .select('id')
+             .eq('business_id', businessId)
+             .eq('table_number', tableNumber.toString())
++            .eq('is_active', true)
+             .maybeSingle();
+     return row?['id'] as String?;
+   }
+@@ -213,30 +214,45 @@ class CheckoutService {
+       }
+ 
+       final orderType = _ref.read(cartProvider.notifier).orderType;
+-      order = await service.placeOrder(
+-        businessId: businessId,
+-        items: items,
+-        tableId: tableUuid,
+-        notes: notes,
+-        cashierId: cashierId,
+-        shiftId: shiftId,
+-        taxRate: taxRate,
+-        discountAmount: discountAmount,
+-        tipAmount: tipAmount,
+-        orderType: orderType,
+-        customerName: customerName,
+-      );
++      try {
++        order = await service.placeOrder(
++          businessId: businessId,
++          items: items,
++          tableId: tableUuid,
++          notes: notes,
++          cashierId: cashierId,
++          shiftId: shiftId,
++          taxRate: taxRate,
++          discountAmount: discountAmount,
++          tipAmount: tipAmount,
++          orderType: orderType,
++          customerName: customerName,
++        );
++      } catch (e) {
++        if (e.toString().contains('orders_one_open_per_table_uidx')) {
++          return CheckoutResult.error(
++            'Table ${selectedTableName ?? ''} was just opened on another '
++            'device. Open its tab from the floor plan to add items.',
++          );
++        }
++        rethrow;
++      }
+       final kitchenItems = items.where((i) => i.hasKitchenWork).toList();
+ 
+       if (hasKitchen && kitchenItems.isNotEmpty) {
+         if (_isOnline) {
+           try {
+             final client = _ref.read(supabaseClientProvider);
+-            await client.from('kitchen_tickets').insert({
+-              'order_id': order.id,
+-              'business_id': businessId,
+-              'status': 'queued',
+-            });
++            await client.from('kitchen_tickets').upsert(
++              {
++                'order_id': order.id,
++                'business_id': businessId,
++                'status': 'queued',
++                'round': 1,
++              },
++              onConflict: 'order_id,round',
++              ignoreDuplicates: true,
++            );
+           } catch (e) {
+             debugPrint('[Checkout] Kitchen ticket online failed, queuing: $e');
+             await _ref
+@@ -454,7 +470,11 @@ class CheckoutService {
+         await _ref
+             .read(supabaseClientProvider)
+             .from('kitchen_tickets')
+-            .insert(payload);
++            .upsert(
++              payload,
++              onConflict: 'order_id,round',
++              ignoreDuplicates: true,
++            );
+         return;
+       } catch (e) {
+         debugPrint('[Checkout] Round ticket online failed, queuing: $e');
+diff --git a/lib/core/services/local_db_service.dart b/lib/core/services/local_db_service.dart
+index 333d102..47cdf53 100644
+--- a/lib/core/services/local_db_service.dart
++++ b/lib/core/services/local_db_service.dart
+@@ -54,7 +54,7 @@ final localDbServiceProvider = Provider<LocalDbService>((ref) {
+   return LocalDbService();
+ });
+ 
+-const _kDbVersion = 25;
++const _kDbVersion = 26;
+ const _kDbName = 'pos_offline.db';
+ 
+ // ΓöÇΓöÇ Service ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+@@ -430,6 +430,7 @@ class LocalDbService {
+         pin_hash TEXT NOT NULL,
+         pin_salt TEXT,
+         is_active INTEGER NOT NULL DEFAULT 1,
++        auto_lock INTEGER NOT NULL DEFAULT 1,
+         synced_at TEXT NOT NULL
+       )
+     ''');
+@@ -1074,6 +1075,26 @@ class LocalDbService {
+       // a throw rolls the upgrade back and opening the DB fails loudly.
+       await migrateSamgyupToV25(db);
+     }
++    if (oldVersion < 26) {
++      final hasStaff =
++          (await db.rawQuery(
++            "SELECT 1 FROM sqlite_master "
++            "WHERE type='table' AND name='staff_members'",
++          )).isNotEmpty;
++      if (hasStaff) {
++        final cols =
++            (await db.rawQuery('PRAGMA table_info(staff_members)'))
++                .map((r) => r['name'] as String)
++                .toSet();
++        if (!cols.contains('auto_lock')) {
++          await db.execute(
++            'ALTER TABLE staff_members '
++            'ADD COLUMN auto_lock INTEGER NOT NULL DEFAULT 1',
++          );
++          debugPrint('[LocalDb] v26: auto_lock added to staff_members');
++        }
++      }
++    }
+   }
+ 
+   // ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+@@ -2338,6 +2359,7 @@ class LocalDbService {
+         'pin_hash': m.pinHash,
+         'pin_salt': m.pinSalt,
+         'is_active': m.isActive ? 1 : 0,
++'auto_lock': m.autoLock ? 1 : 0,
+         'synced_at': now,
+       }, conflictAlgorithm: ConflictAlgorithm.replace);
+     }
+@@ -2368,6 +2390,7 @@ class LocalDbService {
+               'pin_hash': m.pinHash,
+               'pin_salt': m.pinSalt,
+               'is_active': m.isActive ? 1 : 0,
++'auto_lock': m.autoLock ? 1 : 0,
+               'synced_at': now,
+             }, conflictAlgorithm: ConflictAlgorithm.replace);
+           }
+@@ -2405,6 +2428,7 @@ class LocalDbService {
+             pinHash: r['pin_hash'] as String,
+             pinSalt: r['pin_salt'] as String?,
+             isActive: (r['is_active'] as int) == 1,
++            autoLock: (r['auto_lock'] as int? ?? 1) == 1,
+           ),
+         )
+         .toList();
+diff --git a/lib/core/services/sync_queue_service.dart b/lib/core/services/sync_queue_service.dart
+index ded978c..1dc1955 100644
+--- a/lib/core/services/sync_queue_service.dart
++++ b/lib/core/services/sync_queue_service.dart
+@@ -364,6 +364,12 @@ class SyncQueueService {
+         );
+ 
+       case 'process_payment':
++        if (await _alreadyPaidBySamePayment(
++          recordId,
++          paidAt: payload['paid_at'] as String?,
++        )) {
++          break;
++        }
+         await _updateOrderExpectingRow(recordId, {
+           'payment_method': payload['payment_method'],
+           'amount_tendered': payload['amount_tendered'],
+@@ -376,6 +382,11 @@ class SyncQueueService {
+       case 'process_split_payment':
+         final payments =
+             (payload['payments'] as List).cast<Map<String, dynamic>>();
++        await _alreadyPaidBySamePayment(
++          recordId,
++          paidAt: payload['paid_at'] as String?,
++          legIds: {for (final p in payments) p['id'] as String},
++        );
+         final existingIds = await _client
+             .from('order_payments')
+             .select('id')
+@@ -463,17 +474,13 @@ class SyncQueueService {
+         await _local.updateProductImageUrl(productId, url);
+ 
+       case 'insert_kitchen_ticket':
+-        // Idempotency: one ticket per (order, round)
+-        final ticketRound = (payload['round'] as int?) ?? 1;
+-        final existingTicket = await _client
+-            .from('kitchen_tickets')
+-            .select('id')
+-            .eq('order_id', payload['order_id'] as String)
+-            .eq('round', ticketRound)
+-            .limit(1);
+-        if ((existingTicket as List).isEmpty) {
+-          await _client.from('kitchen_tickets').insert(payload);
+-        }
++        // One ticket per (order, round), enforced by
++        // kitchen_tickets_order_round_uidx. A replay is a no-op.
++        await _client.from('kitchen_tickets').upsert(
++          payload,
++          onConflict: 'order_id,round',
++          ignoreDuplicates: true,
++        );
+ 
+       case 'void_order_item':
+         final existingVoid =
+@@ -483,6 +490,21 @@ class SyncQueueService {
+                 .eq('id', recordId)
+                 .maybeSingle();
+         if (existingVoid == null) {
++          final voidOrderRow =
++              await _client
++                  .from('orders')
++                  .select('paid_at, status')
++                  .eq('id', payload['order_id'] as String)
++                  .maybeSingle();
++          if (voidOrderRow != null &&
++              (voidOrderRow['paid_at'] != null ||
++                  voidOrderRow['status'] == 'cancelled')) {
++            throw const SyncConflictException(
++              'An item void was queued for an order that was paid or '
++              'cancelled on another device, so it was not applied. Review '
++              'the order.',
++            );
++          }
+           final voidPayload =
+               Map<String, dynamic>.from(payload)
+                 ..remove('track_inventory')
+@@ -559,10 +581,16 @@ class SyncQueueService {
+         final orderRow =
+             await _client
+                 .from('orders')
+-                .select('status')
++                .select('status, paid_at')
+                 .eq('id', payload['order_id'] as String)
+                 .maybeSingle();
+         if (orderRow == null) break;
++        if (orderRow['paid_at'] != null && orderRow['status'] != 'cancelled') {
++          throw const SyncConflictException(
++            'This order was paid on another device before the void synced, '
++            'so the void was not applied. Review it and refund if needed.',
++          );
++        }
+ 
+         final voidedAt = payload['voided_at'] as String;
+         final voidedById = payload['voided_by_staff_id'] as String;
+@@ -690,7 +718,57 @@ class SyncQueueService {
+   }
+ 
+   // ΓöÇΓöÇ Order helpers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
++  /// True when [orderId] was already settled by THIS same payment (an
++  /// idempotent replay). False when it is unpaid and safe to pay now.
++  /// Throws [SyncConflictException] when a different payment already settled
++  /// it, or the order was voided before this payment synced.
++  Future<bool> _alreadyPaidBySamePayment(
++    String orderId, {
++    String? paidAt,
++    Set<String>? legIds,
++  }) async {
++    final cur =
++        await _client
++            .from('orders')
++            .select('paid_at, status')
++            .eq('id', orderId)
++            .maybeSingle();
++    if (cur == null) return false;
++
++    if (cur['paid_at'] == null) {
++      if (cur['status'] == 'cancelled') {
++        throw const SyncConflictException(
++          'This order was voided on another device before this payment '
++          'synced, so the payment was not recorded. Money was taken: '
++          'refund the customer or record it separately.',
++        );
++      }
++      return false;
++    }
++
++    if (paidAt == null) {
++      return true; // older queued entry: keep the previous skip behaviour
++    }
++    if (DateTime.parse(
++      cur['paid_at'] as String,
++    ).isAtSameMomentAs(DateTime.parse(paidAt))) {
++      return true;
++    }
++    if (legIds != null) {
++      final rows = await _client
++          .from('order_payments')
++          .select('id')
++          .eq('order_id', orderId);
++      final have = (rows as List).map((r) => r['id'] as String).toSet();
++      if (have.containsAll(legIds)) return true;
++    }
+ 
++    throw const SyncConflictException(
++      'This order was already paid on another device before this payment '
++      'synced, so this payment was not recorded. Money may have been taken '
++      'twice: check the drawer and refund the customer if so.',
++    );
++  }
+   /// Single implementation used by both the live online path and queue replay.
+   /// Idempotent: rows are keyed by client-generated ids, and totals are
+   /// recomputed from the rows rather than incremented.
+@@ -708,7 +786,25 @@ class SyncQueueService {
+       for (final r in rows)
+         if (!have.contains(r['id'])) {...r, 'order_id': orderId},
+     ];
+-    if (fresh.isNotEmpty) await _client.from('order_items').insert(fresh);
++    if (fresh.isNotEmpty) {
++      // Never add lines to an order that was paid or cancelled elsewhere
++      // (e.g. another device paid the tab while this one was offline).
++      final cur = await _client
++          .from('orders')
++          .select('paid_at, status')
++          .eq('id', orderId)
++          .maybeSingle();
++      if (cur != null &&
++          (cur['paid_at'] != null || cur['status'] == 'cancelled')) {
++        throw SyncConflictException(
++          '${fresh.length} item line(s) were added to this order after it '
++          'was already ${cur['paid_at'] != null ? 'paid' : 'cancelled'} on '
++          'another device, so they were not added. Charge them separately '
++          'and check stock.',
++        );
++      }
++      await _client.from('order_items').insert(fresh);
++    }
+ 
+     final all = await _client
+         .from('order_items')
+@@ -891,12 +987,25 @@ class SyncQueueService {
+             .maybeSingle();
+     final int serverNumber;
+     if (existingOrder == null) {
+-      final inserted =
+-          await _client
+-              .from('orders')
+-              .insert(orderPayload)
+-              .select('order_number')
+-              .single();
++      final Map<String, dynamic> inserted;
++      try {
++        inserted =
++            await _client
++                .from('orders')
++                .insert(orderPayload)
++                .select('order_number')
++                .single();
++      } on PostgrestException catch (e) {
++        if (e.code == '23505' &&
++            e.message.contains('orders_one_open_per_table_uidx')) {
++          throw const SyncConflictException(
++            'This table was opened on another device before this order '
++            'synced. Add these items to the existing tab instead, and check '
++            'any payment taken for this order.',
++          );
++        }
++        rethrow;
++      }
+       serverNumber = inserted['order_number'] as int;
+     } else {
+       serverNumber = existingOrder['order_number'] as int;
+
+
+===== DIFF: cart_panel, checkout_dialog, split_bill_dialog, table_settings_section =====
+
+diff --git a/lib/features/pos/dialogs/checkout_dialog.dart b/lib/features/pos/dialogs/checkout_dialog.dart
+index 8c2ab63..b735176 100644
+--- a/lib/features/pos/dialogs/checkout_dialog.dart
++++ b/lib/features/pos/dialogs/checkout_dialog.dart
+@@ -265,6 +265,7 @@ class _CheckoutDialogState extends ConsumerState<CheckoutDialog> {
+   }
+ 
+   Future<void> _placeOrder({required bool payNow}) async {
++    if (_placing || _sendingToKitchen) return;
+     final subtotal = _computeSubtotal();
+     final items = ref.read(cartProvider);
+ 
+diff --git a/lib/features/pos/dialogs/split_bill_dialog.dart b/lib/features/pos/dialogs/split_bill_dialog.dart
+index 94d14e3..0b56b4e 100644
+--- a/lib/features/pos/dialogs/split_bill_dialog.dart
++++ b/lib/features/pos/dialogs/split_bill_dialog.dart
+@@ -13,17 +13,17 @@ import 'checkout_dialog.dart';
+ // ΓöÇΓöÇ Providers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+ 
+ final _splitsProvider =
+-    StateNotifierProvider.autoDispose<_SplitsNotifier, List<List<CartItem>>>((
++    StateNotifierProvider.autoDispose<SplitsNotifier, List<List<CartItem>>>((
+       ref,
+     ) {
+       final items = ref.read(cartProvider);
+-      return _SplitsNotifier(items);
++      return SplitsNotifier(items);
+     });
+ 
+-class _SplitsNotifier extends StateNotifier<List<List<CartItem>>> {
++class SplitsNotifier extends StateNotifier<List<List<CartItem>>> {
+   final List<CartItem> _allItems;
+ 
+-  _SplitsNotifier(this._allItems) : super([List.from(_allItems), <CartItem>[]]);
++  SplitsNotifier(this._allItems) : super([List.from(_allItems), <CartItem>[]]);
+ 
+   void setSplitCount(int count) {
+     final current = state.length;
+@@ -460,7 +460,7 @@ class _SplitTabs extends StatelessWidget {
+   final int currentSplit;
+   final List<List<CartItem>> splits;
+   final List<Order?> completedOrders;
+-  final _SplitsNotifier notifier;
++  final SplitsNotifier notifier;
+   final ValueChanged<int> onSelect;
+ 
+   const _SplitTabs({
+diff --git a/lib/features/pos/widgets/cart_panel.dart b/lib/features/pos/widgets/cart_panel.dart
+index de603ac..656f54e 100644
+--- a/lib/features/pos/widgets/cart_panel.dart
++++ b/lib/features/pos/widgets/cart_panel.dart
+@@ -19,6 +19,9 @@ import '../../../config/business_config.dart';
+ import '../../auth/manager_override_dialog.dart';
+ import '../../../core/services/audit_service.dart';
+ 
++
++  bool _addingToTab = false;
++
+ class CartPanel extends ConsumerStatefulWidget {
+   final FeatureManager featureManager;
+   final VoidCallback? onTabAdded;
+@@ -796,14 +799,23 @@ extension _CartPanelDialogs on _CartPanelState {
+       ),
+     );
+   }
++
++
+   Future<void> _addToTab(BuildContext context, OpenTab tab) async {
+-    final result = await ref
+-        .read(checkoutServiceProvider)
+-        .addToTab(
+-          orderId: tab.orderId,
+-          hasKitchen: widget.featureManager.hasFeature('kitchen'),
+-          items: ref.read(cartProvider),
+-        );
++    if (_addingToTab) return;
++    _addingToTab = true;
++    final CheckoutResult result;
++    try {
++      result = await ref
++          .read(checkoutServiceProvider)
++          .addToTab(
++            orderId: tab.orderId,
++            hasKitchen: widget.featureManager.hasFeature('kitchen'),
++            items: ref.read(cartProvider),
++          );
++    } finally {
++      _addingToTab = false;
++    }
+     if (!context.mounted) return;
+     final messenger = ScaffoldMessenger.of(context);
+     if (result.status == CheckoutStatus.error) {
+diff --git a/lib/features/settings/widgets/table_settings_section.dart b/lib/features/settings/widgets/table_settings_section.dart
+index 704b717..7269014 100644
+--- a/lib/features/settings/widgets/table_settings_section.dart
++++ b/lib/features/settings/widgets/table_settings_section.dart
+@@ -55,6 +55,17 @@ class _TableSettingsSectionState extends ConsumerState<TableSettingsSection> {
+ 
+       _nameController.clear();
+       await ref.read(tableProvider.notifier).refresh();
++    } catch (e) {
++      if (mounted) {
++        final dup = e.toString().contains('23505');
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(
++            content: Text(
++              dup ? '"$name" already exists' : 'Could not add table: $e',
++            ),
++          ),
++        );
++      }
+     } finally {
+       if (mounted) setState(() => _adding = false);
+     }
+
+
+===== SOURCE: samgyup_service.dart =====
+
+// lib/core/services/samgyup_service.dart
+//
+// Samgyup business logic on top of the existing order, checkout, inventory
+// and sync machinery. No second POS: every bill line is a normal order_items
+// row (line_kind package / overtime / refill).
+//
+// Lifecycle
+//   startSession      order (package lines) + session + guests + start event
+//                     in the local DB + ONE queued samgyup_start_session
+//   pause/resume/extend   clock events (append-only)
+//   refill            allowance check -> addToTab(100%-discount line) -> refill row
+//   stopAndBill       stop event + one 'overtime' line per guest package
+//   paymentBlockReason    gate used by CheckoutService before taking payment
+//   closeAfterPayment     session -> closed (called after a confirmed payment)
+//
+// The session stays OPEN until payment, so the one-open-session-per-table
+// index keeps the table reserved while the bill is being settled.
+//
+// NOTE: late arrivals (addGuestPackage) share the session clock, exactly as
+// samgyup_clock.dart computes it (one clock, overtime per guest package).
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../features/auth/auth_provider.dart';
+import '../../features/settings/settings_provider.dart';
+import '../../features/tables/table_provider.dart';
+import '../models/cart_item.dart';
+import '../models/order.dart';
+import '../models/product.dart';
+import '../models/product_variant.dart';
+import '../models/samgyup.dart';
+import '../models/staff.dart';
+import '../providers/app_context_provider.dart';
+import '../providers/order_provider.dart';
+import '../providers/shift_provider.dart';
+import '../providers/staff_provider.dart';
+import '../utils/money.dart';
+import '../utils/samgyup_clock.dart';
+import '../utils/trusted_clock.dart';
+import 'audit_service.dart';
+import 'checkout_service.dart';
+import 'connectivity_service.dart';
+import 'event_bus.dart';
+import 'local_db_service.dart';
+import 'samgyup_repository.dart';
+import 'sync_queue_service.dart';
+
+final samgyupServiceProvider = Provider<SamgyupService>(
+  (ref) => SamgyupService(ref),
+);
+
+/// Message is safe to show to staff as-is.
+class SamgyupException implements Exception {
+  final String message;
+  const SamgyupException(this.message);
+  @override
+  String toString() => message;
+}
+
+class GuestSelection {
+  final SamgyupPackage package;
+  final GuestType type;
+  final int headCount;
+  const GuestSelection({
+    required this.package,
+    required this.type,
+    required this.headCount,
+  });
+}
+
+class RefillAllowance {
+  /// Some guest package in this session includes the product.
+  final bool included;
+  final bool unlimited;
+  final int allowed; // meaningful only when !unlimited
+  final int used;
+  const RefillAllowance({
+    required this.included,
+    required this.unlimited,
+    required this.allowed,
+    required this.used,
+  });
+
+  /// null = unlimited.
+  int? get remaining =>
+      !included ? 0 : (unlimited ? null : (allowed - used).clamp(0, 1 << 30));
+}
+
+class RefillResult {
+  final int round;
+  final bool pendingSync;
+  const RefillResult({required this.round, required this.pendingSync});
+}
+
+class StopAndBillResult {
+  final int overtimeCents;
+  final bool waived;
+  const StopAndBillResult({required this.overtimeCents, required this.waived});
+}
+
+class _OvertimeDue {
+  final GuestPackage guest;
+  final int blocks;
+  const _OvertimeDue(this.guest, this.blocks);
+}
+
+class SamgyupService {
+  final Ref _ref;
+  SamgyupService(this._ref);
+
+  SamgyupRepository get _repo => _ref.read(samgyupRepositoryProvider);
+
+  // Check trusted_clock.dart: adjust this one helper if the API differs.
+  DateTime _now() => TrustedClock.now().toUtc();
+
+  String _businessId() {
+    final id = _ref.read(activeBusinessIdProvider);
+    if (id == null) throw const SamgyupException('No business profile found.');
+    return id;
+  }
+
+  StaffMember _staff() {
+    final s = _ref.read(activeStaffProvider);
+    if (s == null) throw const SamgyupException('Unlock with your PIN first.');
+    return s;
+  }
+
+  bool get _hasKitchen =>
+      _ref.read(featureManagerProvider).hasFeature('kitchen');
+
+  Future<SamgyupSession> _openSession(String sessionId) async {
+    final s = await _repo.sessionById(sessionId);
+    if (s == null) {
+      throw const SamgyupException('Session not found on this device.');
+    }
+    if (!s.isOpen) throw const SamgyupException('This session is already closed.');
+    return s;
+  }
+
+  String _orderIdOf(SamgyupSession s) =>
+      s.orderId ?? (throw const SamgyupException('Session has no bill yet.'));
+
+  static String _typeLabel(GuestType t) => switch (t) {
+    GuestType.adult => 'Adult',
+    GuestType.child => 'Child',
+    GuestType.senior => 'Senior',
+  };
+
+  CartItem _packageLine(GuestPackage g) => CartItem.service(
+    lineKind: 'package',
+    guestPackageId: g.id,
+    name: '${g.packageName} Â· ${_typeLabel(g.guestType)}',
+    unitPrice: Money(g.unitPriceCents).toPesos(),
+    quantity: g.headCount,
+  );
+
+  /// Writes are local-first; this refreshes the UI and nudges the queue.
+  Future<void> _afterWrite(String sessionId) async {
+    _ref.read(samgyupRevisionProvider.notifier).state++;
+    EventBus.instance.emit(AppEvents.samgyupSessionChanged, {
+      'session_id': sessionId,
+    });
+    try {
+      _ref.read(pendingQueueCountProvider.notifier).state =
+          await _ref.read(localDbServiceProvider).pendingQueueCount();
+    } catch (_) {}
+    if (_ref.read(isOnlineProvider)) {
+      unawaited(_ref.read(syncQueueServiceProvider).flushQueue());
+    }
+  }
+
+  void _audit(
+    String type,
+    String description,
+    String sessionId, [
+    Map<String, dynamic>? metadata,
+    StaffMember? authorisedBy,
+  ]) {
+    unawaited(
+      _ref
+          .read(auditServiceProvider)
+          .log(
+            actionType: type,
+            description: description,
+            entityType: 'samgyup_session',
+            entityId: sessionId,
+            authorisedBy: authorisedBy,
+            metadata: metadata,
+          ),
+    );
+  }
+
+  // â”€â”€ Start â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<SamgyupSession> startSession({
+    required String tableName,
+    required List<GuestSelection> guests,
+    String? notes,
+  }) async {
+    if (guests.isEmpty) {
+      throw const SamgyupException('Add at least one guest and package.');
+    }
+    final businessId = _businessId();
+    final staff = _staff();
+    if (!_ref.read(featureManagerProvider).isSamgyupMode) {
+      throw const SamgyupException('Samgyup mode is not enabled.');
+    }
+
+    final tables = _ref.read(tableProvider);
+    final tableId = tables.uuidForTable(tableName);
+    if (tableId == null) throw SamgyupException('Table $tableName not found.');
+    final entry = tables.tables.where((t) => t.name == tableName).firstOrNull;
+    if (entry?.status == TableStatus.occupied ||
+        await _repo.openSessionForTable(tableId) != null) {
+      throw SamgyupException('Table $tableName is already in use.');
+    }
+
+    final sessionId = const Uuid().v4();
+    final gps = <GuestPackage>[];
+    for (final g in guests) {
+      try {
+        gps.add(
+          GuestPackage.snapshot(
+            id: const Uuid().v4(),
+            sessionId: sessionId,
+            package: g.package,
+            type: g.type,
+            headCount: g.headCount,
+          ),
+        );
+      } on ArgumentError catch (e) {
+        throw SamgyupException('${e.message}');
+      }
+    }
+
+    String? shiftId;
+    try {
+      shiftId = (await _ref.read(currentShiftProvider.future))?.id;
+    } catch (e) {
+      debugPrint('[Samgyup] shift lookup failed, session unstamped: $e');
+    }
+
+    final order = await _ref
+        .read(orderServiceProvider)
+        .placeOrder(
+          businessId: businessId,
+          items: [for (final g in gps) _packageLine(g)],
+          tableId: tableId,
+          taxRate: _ref.read(businessConfigProvider)?.taxRate ?? 0.0,
+          cashierId: staff.id,
+          shiftId: shiftId,
+        );
+
+    final startedAt = _now();
+    final session = SamgyupSession(
+      id: sessionId,
+      businessId: businessId,
+      tableId: tableId,
+      orderId: order.id,
+      staffId: staff.id,
+      staffName: staff.name,
+      shiftId: shiftId,
+      startedAt: startedAt,
+      notes: notes,
+    );
+    final startEvent = ClockEvent(
+      id: const Uuid().v4(),
+      businessId: businessId,
+      sessionId: sessionId,
+      type: ClockEventType.start,
+      occurredAt: startedAt,
+      staffId: staff.id,
+    );
+
+    try {
+      await _repo.startSession(
+        session: session,
+        guests: gps,
+        startEvent: startEvent,
+      );
+    } catch (e) {
+      // Don't leave a package-only order behind with no session.
+      try {
+        await _ref
+            .read(orderServiceProvider)
+            .updateStatus(order.id, OrderStatus.cancelled);
+      } catch (_) {}
+      rethrow;
+    }
+
+    _ref.read(tableProvider.notifier).occupyTable(tableName, order.id);
+    await _afterWrite(sessionId);
+    _audit(
+      AuditAction.samgyupSession,
+      'Started Samgyup session at Table $tableName '
+      '(${gps.fold<int>(0, (s, g) => s + g.headCount)} guests)',
+      sessionId,
+      {
+        'table': tableName,
+        'order_id': order.id,
+        'guests': [for (final g in gps) g.toMap()],
+      },
+    );
+    return session;
+  }
+
+  /// Late arrivals: new guest package + its bill line.
+  Future<GuestPackage> addGuestPackage({
+    required String sessionId,
+    required SamgyupPackage package,
+    required GuestType type,
+    required int headCount,
+  }) async {
+    final session = await _openSession(sessionId);
+    final orderId = _orderIdOf(session);
+    final clock = computeClock(await _repo.clockEvents(sessionId), _now());
+    if (clock.stopped) {
+      throw const SamgyupException(
+        'The timer has ended. Start a new session for new guests.',
+      );
+    }
+
+    final GuestPackage g;
+    try {
+      g = GuestPackage.snapshot(
+        id: const Uuid().v4(),
+        sessionId: sessionId,
+        package: package,
+        type: type,
+        headCount: headCount,
+      );
+    } on ArgumentError catch (e) {
+      throw SamgyupException('${e.message}');
+    }
+
+    await _repo.addGuestPackage(g, orderId: orderId);
+    final res = await _ref
+        .read(checkoutServiceProvider)
+        .addToTab(
+          orderId: orderId,
+          hasKitchen: _hasKitchen,
+          items: [_packageLine(g)],
+          clearCart: false,
+        );
+    if (res.status == CheckoutStatus.error) {
+      // Undo: an inactive guest package never charges overtime.
+      await _repo.deactivateGuestPackage(g.id, orderId: orderId);
+      await _afterWrite(sessionId);
+      throw SamgyupException(res.errorMessage ?? 'Could not add the package.');
+    }
+    await _afterWrite(sessionId);
+    _audit(
+      AuditAction.samgyupSession,
+      'Added ${g.headCount} Ã— ${g.packageName} (${_typeLabel(g.guestType)})',
+      sessionId,
+      g.toMap(),
+    );
+    return g;
+  }
+
+  // â”€â”€ Clock â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<void> pause(String sessionId, {String? note}) =>
+      _clock(sessionId, ClockEventType.pause, note: note);
+
+  Future<void> resume(String sessionId, {String? note}) =>
+      _clock(sessionId, ClockEventType.resume, note: note);
+
+  Future<void> extend(String sessionId, int minutes, {String? note}) =>
+      _clock(sessionId, ClockEventType.extend, minutes: minutes, note: note);
+
+  Future<void> _clock(
+    String sessionId,
+    ClockEventType type, {
+    int? minutes,
+    String? note,
+  }) async {
+    final session = await _openSession(sessionId);
+    final staff = _staff();
+    final now = _now();
+    final state = computeClock(await _repo.clockEvents(sessionId), now);
+
+    if (type == ClockEventType.pause && !state.running) {
+      throw const SamgyupException('The timer is not running.');
+    }
+    if (type == ClockEventType.resume && !state.paused) {
+      throw const SamgyupException('The timer is not paused.');
+    }
+    if (type == ClockEventType.extend) {
+      if (state.startedAt == null || state.stopped) {
+        throw const SamgyupException('The timer has already ended.');
+      }
+      if (minutes == null || minutes <= 0) {
+        throw const SamgyupException('Enter the extra minutes.');
+      }
+    }
+    if (type == ClockEventType.stop &&
+        (state.startedAt == null || state.stopped)) {
+      throw const SamgyupException('The timer is not active.');
+    }
+    if (type == ClockEventType.start) {
+      throw const SamgyupException('The timer starts with the session.');
+    }
+
+    await _repo.addClockEvent(
+      ClockEvent(
+        id: const Uuid().v4(),
+        businessId: session.businessId,
+        sessionId: sessionId,
+        type: type,
+        minutes: type == ClockEventType.extend ? minutes : null,
+        occurredAt: now,
+        staffId: staff.id,
+        note: note,
+      ),
+      orderId: session.orderId,
+    );
+    _ref.read(samgyupRevisionProvider.notifier).state++;
+    EventBus.instance.emit(AppEvents.samgyupClockChanged, {
+      'session_id': sessionId,
+    });
+    await _afterWrite(sessionId);
+    _audit(
+      AuditAction.samgyupClock,
+      'Timer ${type.name}'
+      '${minutes != null ? ' +$minutes min' : ''}',
+      sessionId,
+      {'event': type.name, 'minutes': minutes, 'note': note},
+    );
+  }
+    final Map<String, Future<void>> _locks = {};
+
+  /// Runs [job] after any earlier job with the same [key] has finished.
+  Future<T> _serial<T>(String key, Future<T> Function() job) async {
+    final prev = _locks[key] ?? Future<void>.value();
+    final done = Completer<void>();
+    final mine = done.future;
+    _locks[key] = mine;
+    try {
+      await prev;
+      return await job();
+    } finally {
+      done.complete();
+      if (identical(_locks[key], mine)) _locks.remove(key);
+    }
+  }
+
+  // â”€â”€ Refills â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<RefillAllowance> allowance(String sessionId, String productId) async {
+    final session = await _repo.sessionById(sessionId);
+    if (session == null) {
+      return const RefillAllowance(
+        included: false,
+        unlimited: false,
+        allowed: 0,
+        used: 0,
+      );
+    }
+    final items = await _repo.activeItemsForProduct(
+      session.businessId,
+      productId,
+    );
+    final byPackage = {for (final i in items) i.packageId: i};
+    var included = false, unlimited = false, allowed = 0;
+    for (final g in await _repo.guestPackages(sessionId)) {
+      if (!g.isActive) continue;
+      final item = byPackage[g.packageId];
+      if (item == null) continue;
+      included = true;
+      if (item.maxPerHead == null) {
+        unlimited = true;
+      } else {
+        allowed += item.maxPerHead! * g.headCount;
+      }
+    }
+    final used = (await _repo.refills(sessionId))
+        .where((r) => r.productId == productId)
+        .fold<int>(0, (s, r) => s + r.quantity);
+    return RefillAllowance(
+      included: included,
+      unlimited: unlimited,
+      allowed: allowed,
+      used: used,
+    );
+  }
+
+  Future<RefillResult> refill({
+    required String sessionId,
+    required Product product,
+    ProductVariant? variant,
+    int quantity = 1,
+  }) => _serial(
+    sessionId,
+    () => _refill(
+      sessionId: sessionId,
+      product: product,
+      variant: variant,
+      quantity: quantity,
+    ),
+  );
+
+  Future<RefillResult> _refill({
+    required String sessionId,
+    required Product product,
+    ProductVariant? variant,
+    int quantity = 1,
+  }) async {
+    if (quantity <= 0) throw const SamgyupException('Quantity must be 1 or more.');
+    final session = await _openSession(sessionId);
+    final orderId = _orderIdOf(session);
+    final staff = _staff();
+    final clock = computeClock(await _repo.clockEvents(sessionId), _now());
+    if (clock.startedAt == null || clock.stopped) {
+      throw const SamgyupException(
+        'The timer has ended. Add this as an Ã  la carte item instead.',
+      );
+    }
+
+    final a = await allowance(sessionId, product.id);
+    if (!a.included) {
+      throw SamgyupException(
+        '${product.name} is not part of these guests\' packages. '
+        'Add it as an Ã  la carte item.',
+      );
+    }
+    final left = a.remaining;
+    if (left != null && quantity > left) {
+      throw SamgyupException(
+        left == 0
+            ? '${product.name} limit reached for this table.'
+            : 'Only $left more ${product.name} allowed for this table.',
+      );
+    }
+
+    final res = await _ref
+        .read(checkoutServiceProvider)
+        .addToTab(
+          orderId: orderId,
+          hasKitchen: _hasKitchen,
+          items: [
+            CartItem.refill(product: product, variant: variant, quantity: quantity),
+          ],
+          clearCart: false,
+        );
+    if (res.status == CheckoutStatus.error) {
+      throw SamgyupException(res.errorMessage ?? 'Could not send the refill.');
+    }
+
+    try {
+      await _repo.addRefill(
+        Refill(
+          id: const Uuid().v4(),
+          businessId: session.businessId,
+          sessionId: sessionId,
+          orderId: orderId,
+          productId: product.id,
+          variantId: variant?.id,
+          productName: product.name,
+          quantity: quantity,
+          staffId: staff.id,
+          createdAt: _now(),
+        ),
+      );
+    } catch (e) {
+      debugPrint('[Samgyup] refill row failed after bill line landed: $e');
+      throw const SamgyupException(
+        'The refill was sent, but it could not be counted against the limit. '
+        'Tell a manager.',
+      );
+    }
+    await _afterWrite(sessionId);
+    _audit(
+      AuditAction.samgyupRefill,
+      'Refill $quantityÃ— ${product.name}',
+      sessionId,
+      {'product_id': product.id, 'quantity': quantity},
+    );
+    return RefillResult(round: res.round ?? 0, pendingSync: res.pendingSync);
+  }
+
+  // â”€â”€ Stop and bill â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  List<_OvertimeDue> _overtimeDue(
+    List<GuestPackage> guests,
+    ClockState clock,
+    Set<String> alreadyBilled,
+  ) {
+    final due = <_OvertimeDue>[];
+    for (final g in guests) {
+      if (!g.isActive || alreadyBilled.contains(g.id)) continue;
+      if (g.overtimeFeeCents <= 0) continue;
+      final blocks = overtimeBlocks(g, clock);
+      if (blocks > 0) due.add(_OvertimeDue(g, blocks));
+    }
+    return due;
+  }
+
+  /// Stops the clock (if running) and adds one overtime line per guest
+  /// package. Safe to run again after a failure: it only adds what is missing.
+  /// [waiveOvertime] adds the lines at 100% discount so the waiver is on the
+  /// bill and in the audit log. The caller must have checked permission and
+  /// pass the approving manager as [authorisedBy].
+  Future<StopAndBillResult> stopAndBill(
+    String sessionId, {
+    bool waiveOvertime = false,
+    String? waiveReason,
+    StaffMember? authorisedBy,
+  }) async {
+    final session = await _openSession(sessionId);
+    final orderId = _orderIdOf(session);
+
+    var events = await _repo.clockEvents(sessionId);
+    var clock = computeClock(events, _now());
+    if (clock.startedAt == null) {
+      throw const SamgyupException('The timer never started.');
+    }
+    if (!clock.stopped) {
+      await _clock(sessionId, ClockEventType.stop);
+      events = await _repo.clockEvents(sessionId);
+      clock = computeClock(events, _now());
+    }
+
+    final guests = await _repo.guestPackages(sessionId);
+    final billed = await _repo.overtimeGuestPackageIds(orderId);
+    final due = _overtimeDue(guests, clock, billed);
+
+    var totalCents = 0;
+    if (due.isNotEmpty) {
+      final lines = <CartItem>[];
+      for (final d in due) {
+        final g = d.guest;
+        final perHead = d.blocks * g.overtimeFeeCents;
+        totalCents += perHead * g.headCount;
+        lines.add(
+          CartItem.service(
+            lineKind: 'overtime',
+            guestPackageId: g.id,
+            name:
+                'Overtime Â· ${g.packageName} '
+                '(${d.blocks} Ã— ${g.overtimeBlockMinutes} min)',
+            unitPrice: Money(perHead).toPesos(),
+            quantity: g.headCount,
+            discountAmount: waiveOvertime ? 100 : 0,
+            discountType:
+                waiveOvertime ? DiscountType.percentage : DiscountType.fixed,
+          ),
+        );
+      }
+      final res = await _ref
+          .read(checkoutServiceProvider)
+          .addToTab(
+            orderId: orderId,
+            hasKitchen: _hasKitchen,
+            items: lines,
+            clearCart: false,
+          );
+      if (res.status == CheckoutStatus.error) {
+        throw SamgyupException(
+          res.errorMessage ??
+              'The timer stopped but overtime could not be added. '
+                  'Tap Stop & bill again.',
+        );
+      }
+      _audit(
+        AuditAction.samgyupOvertime,
+        waiveOvertime
+            ? 'Waived overtime â‚±${Money(totalCents).toPesosString()}'
+            : 'Added overtime â‚±${Money(totalCents).toPesosString()}',
+        sessionId,
+        {
+          'overtime_cents': totalCents,
+          'waived': waiveOvertime,
+          'reason': waiveReason,
+        },
+        authorisedBy,
+      );
+    }
+    await _afterWrite(sessionId);
+    return StopAndBillResult(overtimeCents: totalCents, waived: waiveOvertime);
+  }
+
+  // â”€â”€ Payment gate and closing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  /// Non-null = payment must not proceed; the string is shown to staff.
+  Future<String?> paymentBlockReason(String orderId) async {
+    final session = await _repo.sessionForOrder(orderId);
+    if (session == null || !session.isOpen) return null;
+    final clock = computeClock(await _repo.clockEvents(session.id), _now());
+    if (clock.startedAt != null && !clock.stopped) {
+      return 'The Samgyup timer is still running. Tap "Stop & bill" on the '
+          'table first so overtime is added.';
+    }
+    final due = _overtimeDue(
+      await _repo.guestPackages(session.id),
+      clock,
+      await _repo.overtimeGuestPackageIds(orderId),
+    );
+    if (due.isNotEmpty) {
+      return 'Overtime has not been added to the bill yet. '
+          'Tap "Stop & bill" on the table first.';
+    }
+    return null;
+  }
+
+  /// A brand-new order must not be created on a table that has a session.
+  Future<String?> newOrderBlockReason(String tableId) async {
+    if (await _repo.openSessionForTable(tableId) == null) return null;
+    return 'This table has an active Samgyup session. Open the table and use '
+        '"Add to tab" so the items go on the same bill.';
+  }
+
+  /// Call after a CONFIRMED payment. Never throws.
+  Future<void> closeAfterPayment(String orderId) async {
+    try {
+      final s = await _repo.sessionForOrder(orderId);
+      if (s == null || !s.isOpen) return;
+      final closed = await _repo.closeSession(
+        sessionId: s.id,
+        status: 'closed',
+        endedAt: _now(),
+        orderId: orderId,
+      );
+      if (closed) await _afterWrite(s.id);
+    } catch (e) {
+      debugPrint('[Samgyup] closeAfterPayment failed (non-fatal): $e');
+    }
+  }
+
+  /// Call after a whole-order void. Never throws.
+  Future<void> cancelForVoidedOrder(String orderId) async {
+    try {
+      final s = await _repo.sessionForOrder(orderId);
+      if (s == null || !s.isOpen) return;
+      final done = await _repo.closeSession(
+        sessionId: s.id,
+        status: 'cancelled',
+        endedAt: _now(),
+        orderId: orderId,
+        notes: 'Order voided',
+      );
+      if (done) await _afterWrite(s.id);
+    } catch (e) {
+      debugPrint('[Samgyup] cancelForVoidedOrder failed (non-fatal): $e');
+    }
+  }
+}
+
+
+===== SOURCE: samgyup_repository.dart =====
+
+// lib/core/services/samgyup_repository.dart
+//
+// Local (SQLite) access for Samgyup mode.
+//
+// Every write that must reach Supabase commits its data row and its
+// sync_queue entry in ONE transaction (writeGuarded + enqueueTxn), so a crash
+// can never leave a row without its queue entry or the reverse.
+//
+// Payload rules (see samgyup_sync_ops.dart):
+//   * every op of a session whose order exists carries 'order_id', which puts
+//     it on conflict key order:<id> (replays after insert_order, in order);
+//   * versioned updates carry 'expected_version' = the version this device
+//     last saw. This file does NOT bump the local version after queuing an
+//     update: no session gets more than one versioned update from this
+//     device (close), and guest packages get at most one (deactivate).
+//     Pull-sync overwrites the local version with the server's.
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:sqflite/sqflite.dart';
+
+import '../models/samgyup.dart';
+import 'local_db_service.dart';
+
+/// Bumped after every local Samgyup write and every pull merge. Providers
+/// watch it to re-query SQLite (same pattern as localOrdersRevisionProvider).
+final samgyupRevisionProvider = StateProvider<int>((ref) => 0);
+
+final samgyupRepositoryProvider = Provider<SamgyupRepository>(
+  (ref) => SamgyupRepository(ref.read(localDbServiceProvider)),
+);
+
+/// One product included in a package. max_per_head null = unlimited.
+class SamgyupPackageItem {
+  final String id;
+  final String businessId;
+  final String packageId;
+  final String productId;
+  final String productName;
+  final int? maxPerHead;
+  final bool isActive;
+  final int version;
+
+  const SamgyupPackageItem({
+    required this.id,
+    required this.businessId,
+    required this.packageId,
+    required this.productId,
+    required this.productName,
+    this.maxPerHead,
+    this.isActive = true,
+    this.version = 1,
+  });
+
+  factory SamgyupPackageItem.fromMap(Map<String, dynamic> m) {
+    final active = m['is_active'];
+    return SamgyupPackageItem(
+      id: m['id'] as String,
+      businessId: m['business_id'] as String,
+      packageId: m['package_id'] as String,
+      productId: m['product_id'] as String,
+      productName: m['product_name'] as String,
+      maxPerHead: (m['max_per_head'] as num?)?.toInt(),
+      isActive: active == null ? true : (active is bool ? active : active == 1),
+      version: (m['version'] as num?)?.toInt() ?? 1,
+    );
+  }
+}
+
+class SamgyupRepository {
+  final LocalDbService _local;
+  SamgyupRepository(this._local);
+
+  static String _nowIso() => DateTime.now().toUtc().toIso8601String();
+
+  // â”€â”€ Reads â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Future<List<SamgyupPackage>> getPackages(
+    String businessId, {
+    bool activeOnly = true,
+  }) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'samgyup_packages',
+      where: activeOnly ? 'business_id = ? AND is_active = 1' : 'business_id = ?',
+      whereArgs: [businessId],
+      orderBy: 'sort_order, name',
+    );
+    return rows.map(SamgyupPackage.fromMap).toList();
+  }
+
+  Future<List<SamgyupPackageItem>> getPackageItems(
+    String packageId, {
+    bool activeOnly = true,
+  }) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'samgyup_package_items',
+      where: activeOnly ? 'package_id = ? AND is_active = 1' : 'package_id = ?',
+      whereArgs: [packageId],
+      orderBy: 'product_name',
+    );
+    return rows.map(SamgyupPackageItem.fromMap).toList();
+  }
+
+  /// Active package items for one product, across all packages.
+  Future<List<SamgyupPackageItem>> activeItemsForProduct(
+    String businessId,
+    String productId,
+  ) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'samgyup_package_items',
+      where: 'business_id = ? AND product_id = ? AND is_active = 1',
+      whereArgs: [businessId, productId],
+    );
+    return rows.map(SamgyupPackageItem.fromMap).toList();
+  }
+
+  Future<SamgyupSession?> _sessionWhere(String where, List<Object?> args) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'samgyup_sessions',
+      where: where,
+      whereArgs: args,
+      orderBy: 'started_at DESC',
+      limit: 1,
+    );
+    return rows.isEmpty ? null : SamgyupSession.fromMap(rows.first);
+  }
+
+  Future<SamgyupSession?> sessionById(String id) =>
+      _sessionWhere('id = ?', [id]);
+
+  Future<SamgyupSession?> sessionForOrder(String orderId) =>
+      _sessionWhere('order_id = ?', [orderId]);
+
+  Future<SamgyupSession?> openSessionForTable(String tableId) =>
+      _sessionWhere("table_id = ? AND status = 'open'", [tableId]);
+
+  Future<List<SamgyupSession>> openSessions(String businessId) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'samgyup_sessions',
+      where: "business_id = ? AND status = 'open'",
+      whereArgs: [businessId],
+      orderBy: 'started_at',
+    );
+    return rows.map(SamgyupSession.fromMap).toList();
+  }
+
+  Future<List<GuestPackage>> guestPackages(String sessionId) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'samgyup_guest_packages',
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+      orderBy: 'created_at, id',
+    );
+    return rows.map(GuestPackage.fromMap).toList();
+  }
+
+  Future<List<ClockEvent>> clockEvents(String sessionId) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'samgyup_clock_events',
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+    );
+    return rows.map(ClockEvent.fromMap).toList();
+  }
+
+  Future<List<Refill>> refills(String sessionId) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'samgyup_refills',
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+      orderBy: 'created_at',
+    );
+    return rows.map(Refill.fromMap).toList();
+  }
+
+  /// Guest package ids that already have an overtime line on the order.
+  Future<Set<String>> overtimeGuestPackageIds(String orderId) async {
+    final d = await _local.db;
+    final rows = await d.rawQuery(
+      "SELECT DISTINCT guest_package_id AS g FROM order_items "
+      "WHERE order_id = ? AND line_kind = 'overtime' "
+      "AND guest_package_id IS NOT NULL",
+      [orderId],
+    );
+    return rows.map((r) => r['g'] as String).toSet();
+  }
+
+  // â”€â”€ Local row builders â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  Map<String, dynamic> _sessionRow(SamgyupSession s, String now) => {
+    ...toLocalRow(s.toMap()),
+    'created_at': now,
+    'updated_at': now,
+    'version': s.version,
+    'is_offline': 1,
+    'synced_at': null,
+  };
+
+  Map<String, dynamic> _guestRow(GuestPackage g, String now) => {
+    ...toLocalRow(g.toMap()),
+    'created_at': now,
+    'updated_at': now,
+    'version': g.version,
+    'is_offline': 1,
+    'synced_at': null,
+  };
+
+  Map<String, dynamic> _clockRow(ClockEvent e, String now) => {
+    ...e.toMap(),
+    'recorded_at': now,
+    'synced_at': null,
+  };
+
+  // â”€â”€ Writes (row + queue entry, one transaction) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  /// Starts a session: session + guest packages + start event, queued as ONE
+  /// samgyup_start_session entry. [session.orderId] is required (the tab
+  /// order must already exist, so the entry replays after insert_order).
+  Future<void> startSession({
+    required SamgyupSession session,
+    required List<GuestPackage> guests,
+    required ClockEvent startEvent,
+  }) {
+    if (session.orderId == null) {
+      throw ArgumentError('startSession needs session.orderId');
+    }
+    return _local.writeGuarded((d) async {
+      final now = _nowIso();
+      await d.transaction((txn) async {
+        await txn.insert('samgyup_sessions', _sessionRow(session, now));
+        for (final g in guests) {
+          await txn.insert('samgyup_guest_packages', _guestRow(g, now));
+        }
+        await txn.insert('samgyup_clock_events', _clockRow(startEvent, now));
+        await _local.enqueueTxn(
+          txn,
+          operation: 'samgyup_start_session',
+          tableName: 'samgyup_sessions',
+          recordId: session.id,
+          payload: {
+            ...session.toMap(),
+            'guests': [for (final g in guests) g.toMap()],
+            'start_event': startEvent.toMap(),
+          },
+          idempotencyKey: 'samgyup_start:${session.id}',
+        );
+      });
+    });
+  }
+
+  Future<void> addClockEvent(ClockEvent e, {required String? orderId}) =>
+      _local.writeGuarded((d) async {
+        final now = _nowIso();
+        await d.transaction((txn) async {
+          await txn.insert('samgyup_clock_events', _clockRow(e, now));
+          await _local.enqueueTxn(
+            txn,
+            operation: 'samgyup_add_clock_event',
+            tableName: 'samgyup_clock_events',
+            recordId: e.id,
+            payload: {...e.toMap(), if (orderId != null) 'order_id': orderId},
+            idempotencyKey: 'samgyup_clock:${e.id}',
+          );
+        });
+      });
+
+  Future<void> addRefill(Refill r) => _local.writeGuarded((d) async {
+    await d.transaction((txn) async {
+      await txn.insert('samgyup_refills', {...r.toMap(), 'synced_at': null});
+      await _local.enqueueTxn(
+        txn,
+        operation: 'samgyup_add_refill',
+        tableName: 'samgyup_refills',
+        recordId: r.id,
+        payload: r.toMap(), // carries order_id (a real column here)
+        idempotencyKey: 'samgyup_refill:${r.id}',
+      );
+    });
+  });
+
+  Future<void> addGuestPackage(GuestPackage g, {required String? orderId}) =>
+      _local.writeGuarded((d) async {
+        final now = _nowIso();
+        await d.transaction((txn) async {
+          await txn.insert('samgyup_guest_packages', _guestRow(g, now));
+          await _local.enqueueTxn(
+            txn,
+            operation: 'samgyup_assign_guest_package',
+            tableName: 'samgyup_guest_packages',
+            recordId: g.id,
+            payload: {...g.toMap(), if (orderId != null) 'order_id': orderId},
+            idempotencyKey: 'samgyup_gp:${g.id}',
+          );
+        });
+      });
+
+  /// Soft-removes a guest package (never charges overtime once inactive).
+  /// Used to undo an assignment whose bill line could not be added.
+  Future<void> deactivateGuestPackage(String id, {required String? orderId}) =>
+      _local.writeGuarded((d) async {
+        await d.transaction((txn) async {
+          final rows = await txn.query(
+            'samgyup_guest_packages',
+            columns: ['session_id', 'version'],
+            where: 'id = ?',
+            whereArgs: [id],
+            limit: 1,
+          );
+          if (rows.isEmpty) return;
+          await txn.update(
+            'samgyup_guest_packages',
+            {'is_active': 0, 'updated_at': _nowIso()},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+          await _local.enqueueTxn(
+            txn,
+            operation: 'samgyup_update_guest_package',
+            tableName: 'samgyup_guest_packages',
+            recordId: id,
+            payload: {
+              'session_id': rows.first['session_id'],
+              if (orderId != null) 'order_id': orderId,
+              'expected_version': (rows.first['version'] as num).toInt(),
+              'changes': {'is_active': false},
+            },
+            idempotencyKey: 'samgyup_gp_off:$id',
+          );
+        });
+      });
+
+  /// Closes or cancels an OPEN session. Returns false if it was not open.
+  Future<bool> closeSession({
+    required String sessionId,
+    required String status, // 'closed' | 'cancelled'
+    required DateTime endedAt,
+    required String? orderId,
+    String? notes,
+  }) => _local.writeGuarded((d) async {
+    var done = false;
+    await d.transaction((txn) async {
+      final rows = await txn.query(
+        'samgyup_sessions',
+        columns: ['version'],
+        where: "id = ? AND status = 'open'",
+        whereArgs: [sessionId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      final version = (rows.first['version'] as num).toInt();
+      final endedIso = endedAt.toUtc().toIso8601String();
+      await txn.update(
+        'samgyup_sessions',
+        {
+          'status': status,
+          'ended_at': endedIso,
+          if (notes != null) 'notes': notes,
+          'updated_at': _nowIso(),
+        },
+        where: 'id = ?',
+        whereArgs: [sessionId],
+      );
+      await _local.enqueueTxn(
+        txn,
+        operation: 'samgyup_close_session',
+        tableName: 'samgyup_sessions',
+        recordId: sessionId,
+        payload: {
+          if (orderId != null) 'order_id': orderId,
+          'expected_version': version,
+          'status': status,
+          'ended_at': endedIso,
+          if (notes != null) 'notes': notes,
+        },
+        idempotencyKey: 'samgyup_close:$sessionId',
+      );
+      done = true;
+    });
+    return done;
+  });
+
+  // â”€â”€ Pull-sync merge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+  /// Applies server rows to SQLite. Never touches a row that still has a
+  /// pending OR dead-lettered queue entry (the local copy is newer / needs a
+  /// human), never deletes anything, and skips a remote session that would
+  /// violate the local one-open-per-table / one-per-order indexes.
+  Future<({int sessionsChanged, int rows})> mergeRemote({
+    required List<Map<String, dynamic>> packages,
+    required List<Map<String, dynamic>> packageItems,
+    required List<Map<String, dynamic>> sessions,
+    required List<Map<String, dynamic>> guestPackages,
+    required List<Map<String, dynamic>> clockEvents,
+    required List<Map<String, dynamic>> refills,
+  }) => _local.writeGuarded((d) async {
+    final protectedRows = await d.rawQuery(
+      "SELECT DISTINCT record_id FROM sync_queue "
+      "WHERE status IN ('pending','failed')",
+    );
+    final protected = protectedRows.map((r) => r['record_id'] as String).toSet();
+    final now = _nowIso();
+    var sessionsChanged = 0;
+    var rows = 0;
+
+    await d.transaction((txn) async {
+      final colCache = <String, Set<String>>{};
+
+      Future<Map<String, dynamic>> localRow(
+        String table,
+        Map<String, dynamic> remote,
+      ) async {
+        var cols = colCache[table];
+        if (cols == null) {
+          cols =
+              (await txn.rawQuery('PRAGMA table_info($table)'))
+                  .map((r) => r['name'] as String)
+                  .toSet();
+          colCache[table] = cols;
+        }
+        final out = <String, dynamic>{};
+        for (final e in remote.entries) {
+          if (!cols.contains(e.key)) continue;
+          final v = e.value;
+          out[e.key] = v is bool ? (v ? 1 : 0) : v;
+        }
+        out['synced_at'] = now;
+        if (cols.contains('is_offline')) out['is_offline'] = 0;
+        return out;
+      }
+
+      Future<void> put(String table, Map<String, dynamic> remote) async {
+        await txn.insert(
+          table,
+          await localRow(table, remote),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        rows++;
+      }
+
+      for (final p in packages) {
+        if (protected.contains(p['id'])) continue;
+        await put('samgyup_packages', p);
+      }
+      for (final i in packageItems) {
+        if (protected.contains(i['id']) || protected.contains(i['package_id'])) {
+          continue;
+        }
+        await put('samgyup_package_items', i);
+      }
+
+      // Closed rows first, so a stale local open session on a table is
+      // closed before a newer open session for the same table is inserted.
+      final ordered = [...sessions]..sort((a, b) {
+        int rank(Map<String, dynamic> m) => m['status'] == 'open' ? 1 : 0;
+        return rank(a).compareTo(rank(b));
+      });
+      for (final s in ordered) {
+        final id = s['id'] as String;
+        if (protected.contains(id)) continue;
+        final orderId = s['order_id'] as String?;
+        final tableId = s['table_id'] as String?;
+
+        if (orderId != null) {
+          final clash = await txn.query(
+            'samgyup_sessions',
+            columns: ['id'],
+            where: 'order_id = ? AND id != ?',
+            whereArgs: [orderId, id],
+            limit: 1,
+          );
+          if (clash.isNotEmpty) {
+            debugPrint('[Samgyup] pull skipped $id: order $orderId clash');
+            continue;
+          }
+        }
+        if (s['status'] == 'open' && tableId != null) {
+          final clash = await txn.query(
+            'samgyup_sessions',
+            columns: ['id'],
+            where: "table_id = ? AND status = 'open' AND id != ?",
+            whereArgs: [tableId, id],
+            limit: 1,
+          );
+          if (clash.isNotEmpty) {
+            debugPrint('[Samgyup] pull skipped $id: table $tableId clash');
+            continue;
+          }
+        }
+
+        final prev = await txn.query(
+          'samgyup_sessions',
+          columns: ['status', 'version'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        final changed =
+            prev.isEmpty ||
+            prev.first['status'] != s['status'] ||
+            prev.first['version'] != s['version'];
+        await put('samgyup_sessions', s);
+        if (changed) sessionsChanged++;
+      }
+
+      for (final g in guestPackages) {
+        if (protected.contains(g['id'])) continue;
+        await put('samgyup_guest_packages', g);
+      }
+      for (final e in clockEvents) {
+        if (protected.contains(e['id'])) continue;
+        await put('samgyup_clock_events', e);
+      }
+      for (final r in refills) {
+        if (protected.contains(r['id'])) continue;
+        await put('samgyup_refills', r);
+      }
+    });
+    return (sessionsChanged: sessionsChanged, rows: rows);
+  });
+}
+
+
+===== SOURCE: samgyup_home.dart =====
+
+//lib/features/samgyup/samgyup_home.dart
+import 'package:flutter/material.dart';
+import '../tables/floor_plan_view.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/models/samgyup.dart';
+import '../../core/providers/app_context_provider.dart';
+import '../../core/services/local_db_service.dart';
+import '../../core/services/samgyup_repository.dart';
+import '../../core/services/samgyup_service.dart';
+import '../tables/table_provider.dart';
+import '../../core/services/samgyup_sync_service.dart';
+
+/// TEMPORARY test bar. Delete when the real Samgyup UI exists.
+class SamgyupDevBar extends ConsumerWidget {
+  const SamgyupDevBar({super.key});
+
+  static bool _busy = false;
+
+  Future<void> _run(BuildContext c, Future<String> Function() job) async {
+    if (_busy) return;
+    _busy = true;
+    final m = ScaffoldMessenger.of(c);
+    try {
+      m.showSnackBar(SnackBar(content: Text(await job())));
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('$e'), backgroundColor: Colors.red));
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final svc = ref.read(samgyupServiceProvider);
+    final repo = ref.read(samgyupRepositoryProvider);
+
+    Future<SamgyupSession> openSession() async {
+      final t = ref.read(tableProvider);
+      final id = t.selectedTableName == null
+          ? null
+          : t.uuidForTable(t.selectedTableName!);
+      final bySel = id == null ? null : await repo.openSessionForTable(id);
+      if (bySel != null) return bySel;
+      final all = await repo.openSessions(ref.read(activeBusinessIdProvider)!);
+      if (all.isEmpty) {
+        throw const SamgyupException('No open session.');
+      }
+      return all.last; // newest open session
+    }
+
+    return Wrap(spacing: 8, children: [
+      ElevatedButton(
+        onPressed: () => _run(context, () async {
+          final table = ref.read(tableProvider).selectedTableName;
+          if (table == null) throw const SamgyupException('Select a table first.');
+          final biz = ref.read(activeBusinessIdProvider)!;
+          final pkgs = await repo.getPackages(biz);
+          if (pkgs.isEmpty) throw const SamgyupException('No packages in local DB.');
+          await svc.startSession(
+            tableName: table,
+            guests: [GuestSelection(package: pkgs.first, type: GuestType.adult, headCount: 2)],
+          );
+          return 'Started at $table (2 adults)';
+        }),
+        child: const Text('Start 2 adults'),
+      ),
+      ElevatedButton(
+        onPressed: () => _run(context, () async {
+          final s = await openSession();
+          final guests = await repo.guestPackages(s.id);
+          final items = await repo.getPackageItems(guests.first.packageId);
+          if (items.isEmpty) throw const SamgyupException('Package has no items.');
+          final products = await ref.read(localDbServiceProvider).getProducts(s.businessId);
+          final p = products.firstWhere((x) => x.id == items.first.productId);
+          await svc.refill(sessionId: s.id, product: p);
+          return 'Refilled 1 x ${p.name}';
+        }),
+        child: const Text('Refill 1'),
+      ),
+      ElevatedButton(
+        onPressed: () => _run(context, () async {
+          final s = await openSession();
+          final r = await svc.stopAndBill(s.id);
+          return 'Stopped. Overtime cents: ${r.overtimeCents}';
+        }),
+        child: const Text('Stop & bill'),
+      ),
+    ]);
+  }
+}
+
+class SamgyupHome extends ConsumerStatefulWidget {
+  final Widget quickSale;
+  const SamgyupHome({super.key, required this.quickSale});
+
+  @override
+  ConsumerState<SamgyupHome> createState() => _SamgyupHomeState();
+}
+
+class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
+  bool _quick = false;
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(samgyupSyncProvider); // starts pull + realtime
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(
+            children: [
+              Text(
+                _quick ? 'Quick sale' : 'Tables',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const Spacer(),
+              OutlinedButton.icon(
+                onPressed: () => setState(() => _quick = !_quick),
+                icon: Icon(
+                  _quick ? Icons.table_restaurant : Icons.shopping_bag_outlined,
+                  size: 16,
+                ),
+                label: Text(_quick ? 'Back to tables' : 'Quick sale'),
+              ),
+            ],
+          ),
+        ),
+        if (!_quick) const Padding(padding: EdgeInsets.all(8), child: SamgyupDevBar()),        
+        Expanded(child: _quick ? widget.quickSale : const FloorPlanView()),
+      ],
+    );
+  }
+}

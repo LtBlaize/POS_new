@@ -1,0 +1,181 @@
+﻿===== for \(final item in .*items|\.items\.(map|where)|items\.map =====
+--- \lib\core\services\escpos_receipts.dart:125
+      );
+    }
+
+>>     for (final item in order.items) {
+      b.addAll(
+        _line(
+          g,
+          '${item.quantity}x ${item.product.name}',
+===== Bill button handler in orders_screen =====
+===== Bill|printBill|_printBill|showReceipt|ReceiptView =====
+--- \lib\features\orders\orders_screen.dart:732
+                          ],
+                          if (order.tableId != null)
+>>                             _PrintBillButton(order: order),
+                          const SizedBox(width: 8),
+                          _PayNowButton(
+                            order: order,
+                            featureManager: featureManager,
+                          ),
+                        ],
+--- \lib\features\orders\orders_screen.dart:1521
+}
+
+>> // ── Print Bill button ─────────────────────────────────────────────────────────
+
+class _PrintBillButton extends ConsumerStatefulWidget {
+  final Order order;
+  const _PrintBillButton({required this.order});
+
+  @override
+--- \lib\features\orders\orders_screen.dart:1523
+// ── Print Bill button ─────────────────────────────────────────────────────────
+
+>> class _PrintBillButton extends ConsumerStatefulWidget {
+  final Order order;
+  const _PrintBillButton({required this.order});
+
+  @override
+  ConsumerState<_PrintBillButton> createState() => _PrintBillButtonState();
+}
+--- \lib\features\orders\orders_screen.dart:1525
+class _PrintBillButton extends ConsumerStatefulWidget {
+  final Order order;
+>>   const _PrintBillButton({required this.order});
+
+  @override
+  ConsumerState<_PrintBillButton> createState() => _PrintBillButtonState();
+}
+
+class _PrintBillButtonState extends ConsumerState<_PrintBillButton> {
+--- \lib\features\orders\orders_screen.dart:1528
+
+  @override
+>>   ConsumerState<_PrintBillButton> createState() => _PrintBillButtonState();
+}
+
+class _PrintBillButtonState extends ConsumerState<_PrintBillButton> {
+  bool _loading = false;
+
+  Future<void> _printBill() async {
+--- \lib\features\orders\orders_screen.dart:1531
+}
+
+>> class _PrintBillButtonState extends ConsumerState<_PrintBillButton> {
+  bool _loading = false;
+
+  Future<void> _printBill() async {
+    setState(() => _loading = true);
+    try {
+      final profile = ref.read(profileProvider).asData?.value;
+--- \lib\features\orders\orders_screen.dart:1534
+  bool _loading = false;
+
+>>   Future<void> _printBill() async {
+    setState(() => _loading = true);
+    try {
+      final profile = ref.read(profileProvider).asData?.value;
+      final businessName = profile?.fullName ?? 'Restaurant';
+
+      await ThermalPrintService.printBill(
+--- \lib\features\orders\orders_screen.dart:1540
+      final businessName = profile?.fullName ?? 'Restaurant';
+
+>>       await ThermalPrintService.printBill(
+        order: widget.order,
+        businessName: businessName,
+        is58mm: false,
+      );
+
+      if (mounted) {
+--- \lib\features\orders\orders_screen.dart:1553
+                Icon(Icons.print_outlined, color: Colors.white, size: 16),
+                SizedBox(width: 8),
+>>                 Text('Bill sent to printer'),
+              ],
+            ),
+            backgroundColor: const Color(0xFF1F2937),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+--- \lib\features\orders\orders_screen.dart:1589
+    }
+    return Tooltip(
+>>       message: 'Print bill',
+      child: GestureDetector(
+        onTap: _printBill,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1F2937).withValues(alpha: 0.08),
+--- \lib\features\orders\orders_screen.dart:1591
+      message: 'Print bill',
+      child: GestureDetector(
+>>         onTap: _printBill,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1F2937).withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+--- \lib\features\orders\orders_screen.dart:1611
+              SizedBox(width: 5),
+              Text(
+>>                 'Bill',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1F2937),
+                ),
+              ),
+--- \lib\features\orders\orders_screen.dart:1689
+              featureManager: widget.featureManager,
+              existingOrderId: order.id,
+>>               existingOrder: order, // enables Print Bill
+            ),
+      );
+      // Cancelled: don't leave the ticket's lines sitting in the cart.
+      if (paid == null) cartNotifier.clear();
+    } catch (e) {
+      if (mounted) {
+===== lineKind / isRefill usages =====
+\lib\core\models\cart_item.dart:38: final String lineKind;
+\lib\core\models\cart_item.dart:53: this.lineKind = 'item',
+\lib\core\models\cart_item.dart:64: bool get isServiceLine => lineKind == 'package' || lineKind == 'overtime';
+\lib\core\models\cart_item.dart:66: bool get hasKitchenWork =>
+\lib\core\models\cart_item.dart:67: !isServiceLine &&
+\lib\core\models\cart_item.dart:74: required String lineKind,
+\lib\core\models\cart_item.dart:85: id: 'svc_${lineKind}_$guestPackageId',
+\lib\core\models\cart_item.dart:98: lineKind: lineKind,
+\lib\core\models\cart_item.dart:115: lineKind: 'refill',
+\lib\core\models\cart_item.dart:131: lineKind: lineKind,
+\lib\core\models\cart_item.dart:153: lineKind: lineKind,
+\lib\core\models\cart_item.dart:169: lineKind: lineKind,
+\lib\core\models\cart_item.dart:277: 'line_kind': lineKind,
+\lib\core\models\cart_item.dart:314: lineKind: m['line_kind'] as String? ?? 'item',
+\lib\core\models\cart_item.dart:338: if (i.isPromo || i.discountAmount != 0 || i.lineKind != 'item') {
+\lib\core\providers\order_provider.dart:51: lineKind: kind,
+\lib\core\providers\order_provider.dart:94: lineKind: kind,
+\lib\core\providers\order_provider.dart:1592: 'product_id': item.isServiceLine ? null : item.product.id,
+\lib\core\providers\order_provider.dart:1735: 'kitchen_status': item.hasKitchenWork ? 'pending' : 'served',
+\lib\core\providers\order_provider.dart:1736: 'line_kind': i == 0 ? item.lineKind : 'item',
+\lib\core\providers\order_provider.dart:1738: if (i == 0 && item.isServiceLine) 'product_id': null,
+\lib\core\services\checkout_service.dart:240: final kitchenItems = items.where((i) => i.hasKitchenWork).toList();
+\lib\core\services\checkout_service.dart:333: if (!hasKitchen || !order.items.any((i) => i.hasKitchenWork)) {
+\lib\core\services\checkout_service.dart:431: final sendToKitchen = hasKitchen && items.any((i) => i.hasKitchenWork);
+\lib\core\services\lan_server_service.dart:230: .where((i) => i.hasKitchenWork)
+\lib\core\services\local_db_service.dart:1558: (i.kitchenStatus == 'pending' && !i.hasKitchenWork)
+\lib\core\services\local_db_service.dart:1574: 'product_id': item.isServiceLine ? null : item.product.id,
+\lib\core\services\local_db_service.dart:1575: 'line_kind': item.lineKind,
+\lib\core\services\local_db_service.dart:1951: (i) => i.hasKitchenWork,
+\lib\core\services\local_db_service.dart:2052: lineKind: kind,
+\lib\core\services\local_db_service.dart:2104: lineKind: kind,
+\lib\core\services\samgyup_service.dart:154: lineKind: 'package',
+\lib\core\services\samgyup_service.dart:653: lineKind: 'overtime',
+\lib\features\orders\orders_screen.dart:657: if (canVoid && !item.isPromo && item.lineKind == 'item') ...[
+\lib\features\orders\orders_screen.dart:666: ] else if (canVoid && (item.isPromo || item.lineKind != 'item')) ...[
+\lib\features\pos\dialogs\splits_notifier.dart:137: a.lineKind == b.lineKind &&
+\lib\features\reports\discount_report_math.dart:18: const String kLineKindRefill = 'refill';
+\lib\features\reports\discount_report_math.dart:61: if (kind == kLineKindRefill) {

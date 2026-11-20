@@ -1,0 +1,53 @@
+﻿===== files containing the receipt popup text =====
+\lib\core\services\credit_service.dart:277: type: 'payment',
+\lib\core\services\escpos_receipts.dart:106: b.addAll(g.text('Order #${order.orderNumber}'));
+\lib\core\services\escpos_receipts.dart:165: b.addAll(_line(g, 'Payment', order.paymentMethod?.name ?? 'cash'));
+\lib\core\services\shift_service.dart:559: .eq('type', 'payment')
+\lib\core\services\shift_service.dart:599: WHERE type = 'payment'
+\lib\features\credits\credits_screen.dart:857: isCredit ? 'Utang' : 'Payment',
+\lib\features\credits\widgets\credit_summary_view.dart:588: isCredit ? 'Utang' : 'Payment',
+\lib\features\kitchen\kitchen_screen.dart:1029: 'Order #${order.displayNumber}',
+\lib\features\orders\orders_screen.dart:547: ? 'Order #${order.displayNumber} · ${order.customerName}'
+\lib\features\orders\orders_screen.dart:548: : 'Order #${order.displayNumber}',
+\lib\features\orders\orders_screen.dart:958: 'This will cancel Order #${widget.order.displayNumber} '
+\lib\features\orders\orders_screen.dart:998: action: 'Void Order #${widget.order.displayNumber}',
+\lib\features\orders\orders_screen.dart:1026: 'Voided Order #${widget.order.displayNumber} — reason: $reason',
+\lib\features\orders\orders_screen.dart:1061: content: Text('Order #${widget.order.displayNumber} voided'),
+\lib\features\orders\orders_screen.dart:1340: _ReceiptLine('Order #', order.displayNumber),
+\lib\features\orders\orders_screen.dart:1344: 'Payment',
+\lib\features\pos\dialogs\checkout_dialog.dart:1568: 'Utang — order #${checkoutResult.order!.orderNumber}',
+\lib\features\pos\widgets\cart_panel.dart:509: 'Adding to ${tab.label} · Order #${tab.displayNumber} '
+\lib\features\pos\widgets\cart_panel.dart:836: : 'Added Round ${result.round} to ${tab.label} · Order #${tab.displayNumber}',
+\lib\features\pos\widgets\receipt\restaurant_receipt_view.dart:231: 'Payment',
+\lib\features\pos\widgets\receipt\retail_receipt_view.dart:278: label: 'Payment',
+\lib\features\reports\reports_providers.dart:800: .eq('type', 'payment')
+\lib\features\settings\widgets\sync_issues_section.dart:92: 'process_payment' => 'Payment',
+===== places that build item rows from order.items / items =====
+\lib\core\providers\lan_orders_notifier.dart:134: for (final i in o.items)
+\lib\core\services\escpos_receipts.dart:125: for (final item in order.items.where((i) => i.lineKind != 'refill')) {
+\lib\core\services\escpos_receipts.dart:129: '${item.quantity}x ${item.product.name}',
+\lib\core\services\escpos_receipts.dart:146: b.addAll(g.text(_clean('  ${c.quantity}x $n')));
+\lib\core\services\kitchen_alert_service.dart:341: for (final i in o.items) {
+\lib\core\services\samgyup_service.dart:702: 'Refill basket: ${lines.map((l) => '${l.quantity}x ${l.product.name}').join(', ')}',
+\lib\features\admin\activity\admin_activity_screen.dart:153: ...items.map((i) => DropdownMenuItem(value: i, child: Text(i))),
+\lib\features\admin\payments\admin_payments_screen.dart:165: ...items.map((i) => DropdownMenuItem(value: i, child: Text(i))),
+\lib\features\kitchen\kitchen_screen.dart:127: for (final i in o.items)
+\lib\features\kitchen\kitchen_screen.dart:464: deriveOrderStatus(o.items.map((i) => i.kitchenStatus)),
+\lib\features\kitchen\kitchen_screen.dart:984: for (final i in order.items) {
+\lib\features\orders\orders_screen.dart:608: ...order.items.map(
+\lib\features\orders\orders_screen.dart:1357: ...order.items.map(
+\lib\features\orders\orders_screen.dart:1363: '${item.quantity}×',
+\lib\features\orders\widgets\void_item_dialog.dart:209: 'Voided ${widget.item.quantity}× ${widget.item.product.name}'
+\lib\features\pos\widgets\parked_orders_panel.dart:159: .map((i) => '${i.quantity}× ${i.product.name}')
+\lib\features\pos\widgets\receipt\kitchen_sent_view.dart:123: ...order.items.map(
+\lib\features\pos\widgets\receipt\restaurant_receipt_view.dart:133: '${c.quantity}× ',
+\lib\features\pos\widgets\receipt\retail_receipt_view.dart:24: '${item.quantity}×',
+\lib\features\pos\widgets\receipt\retail_receipt_view.dart:83: '${item.quantity}×',
+\lib\features\pos\widgets\receipt\retail_receipt_view.dart:112: '${c.quantity}× ${c.variantName != null ? '${c.productName} (${c.variantName})' : c.productName}',
+\lib\features\pos\widgets\receipt\retail_receipt_view.dart:198: ...order.items.expand((item) => _retailItemRows(item)),
+===== receipt dialogs / views =====
+\lib\core\services\escpos_receipts.dart
+\lib\core\services\receipt_service.dart
+\lib\features\pos\widgets\receipt\restaurant_receipt_view.dart
+\lib\features\pos\widgets\receipt\retail_receipt_view.dart
+\lib\shared\components\receipt_widgets.dart

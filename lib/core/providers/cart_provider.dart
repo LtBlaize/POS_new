@@ -95,7 +95,7 @@ class CartNotifier extends StateNotifier<List<CartItem>> {
         final map = {
           'items': state.map((i) => i.toParkedMap()).toList(),
           'order_discount_amount': orderDiscountAmount,
-          'order_discount_type': orderDiscountType.name,
+          'order_discount_type': orderDiscountType.wire,
           'order_type': orderType.name,
           'tip_amount': _tipAmount,
         };

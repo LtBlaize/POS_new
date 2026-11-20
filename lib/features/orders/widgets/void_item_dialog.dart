@@ -1,5 +1,6 @@
 // lib/features/orders/widgets/void_item_dialog.dart
 
+import '../../../core/services/pin_throttle.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -137,16 +138,35 @@ class _VoidItemDialogState extends ConsumerState<_VoidItemDialog> {
     });
   }
 
-  void _verifyPin() {
-    final ok = widget.authorisedStaff.checkPin(_enteredPin);
-    if (!ok) {
+  Future<void> _verifyPin() async {
+    final throttle = PinThrottle();
+    final scope = 'staff:${widget.authorisedStaff.id}';
+    final locked = await throttle.remainingLock(scope);
+    if (!mounted) return;
+    if (locked != null) {
       HapticFeedback.heavyImpact();
       setState(() {
         _enteredPin = '';
-        _pinError = 'Incorrect PIN. Try again.';
+        _pinError = PinThrottle.lockMessage(locked);
       });
       return;
     }
+    final ok = widget.authorisedStaff.checkPin(_enteredPin);
+    if (!ok) {
+      final lock = await throttle.recordFailure(scope);
+      if (!mounted) return;
+      HapticFeedback.heavyImpact();
+      setState(() {
+        _enteredPin = '';
+        _pinError =
+            lock != null
+                ? PinThrottle.lockMessage(lock)
+                : 'Incorrect PIN. Try again.';
+      });
+      return;
+    }
+    await throttle.recordSuccess(scope);
+    if (!mounted) return;
     HapticFeedback.mediumImpact();
     setState(() => _step = _Step.reason);
   }

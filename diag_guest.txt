@@ -1,0 +1,541 @@
+﻿===== lib\features\samgyup\table_session_sheet.dart lines 1038-1298 =====
+1038: class _AddGuestsDialog extends ConsumerStatefulWidget {
+1039:   final String sessionId;
+1040:   const _AddGuestsDialog({required this.sessionId});
+1041: 
+1042:   @override
+1043:   ConsumerState<_AddGuestsDialog> createState() => _AddGuestsDialogState();
+1044: }
+1045: 
+1046: class _AddGuestsDialogState extends ConsumerState<_AddGuestsDialog> {
+1047:   List<SamgyupPackage>? _packages;
+1048:   final _draft = _GuestDraft();
+1049:   bool _busy = false;
+1050:   String? _error;
+1051: 
+1052:   @override
+1053:   void initState() {
+1054:     super.initState();
+1055:     _load();
+1056:   }
+1057: 
+1058:   Future<void> _load() async {
+1059:     final biz = ref.read(activeBusinessIdProvider);
+1060:     final list =
+1061:         biz == null
+1062:             ? <SamgyupPackage>[]
+1063:             : await ref.read(samgyupRepositoryProvider).getPackages(biz);
+1064:     if (!mounted) return;
+1065:     setState(() {
+1066:       _packages = list;
+1067:       if (list.length == 1) _draft.package = list.first;
+1068:     });
+1069:   }
+1070: 
+1071:   Future<void> _add() async {
+1072:     final p = _draft.package;
+1073:     if (p == null) {
+1074:       setState(() => _error = 'Choose a package.');
+1075:       return;
+1076:     }
+1077:     setState(() {
+1078:       _busy = true;
+1079:       _error = null;
+1080:     });
+1081:     try {
+1082:       await ref
+1083:           .read(samgyupServiceProvider)
+1084:           .addGuestPackage(
+1085:             sessionId: widget.sessionId,
+1086:             package: p,
+1087:             type: _draft.type,
+1088:             headCount: _draft.count,
+1089:           );
+1090:       if (mounted) Navigator.pop(context, true);
+1091:     } on SamgyupException catch (e) {
+1092:       if (mounted) setState(() => _error = e.message);
+1093:     } catch (e) {
+1094:       if (mounted) setState(() => _error = '$e');
+1095:     } finally {
+1096:       if (mounted) setState(() => _busy = false);
+1097:     }
+1098:   }
+1099: 
+1100:   @override
+1101:   Widget build(BuildContext context) {
+1102:     final packages = _packages;
+1103:     return AlertDialog(
+1104:       title: const Text('Add guests'),
+1105:       content: SizedBox(
+1106:         width: 420,
+1107:         child:
+1108:             packages == null
+1109:                 ? const SizedBox(
+1110:                   height: 80,
+1111:                   child: Center(child: CircularProgressIndicator()),
+1112:                 )
+1113:                 : packages.isEmpty
+1114:                 ? const Text('No packages set up yet.')
+1115:                 : SingleChildScrollView(
+1116:                   child: Column(
+1117:                     mainAxisSize: MainAxisSize.min,
+1118:                     children: [
+1119:                       _GuestLineEditor(
+1120:                         draft: _draft,
+1121:                         packages: packages,
+1122:                         onChanged: () => setState(() {}),
+1123:                       ),
+1124:                       if (_draft.package != null)
+1125:                         Align(
+1126:                           alignment: Alignment.centerRight,
+1127:                           child: Text(
+1128:                             _money(_draft.lineCents),
+1129:                             style: const TextStyle(
+1130:                               fontSize: 16,
+1131:                               fontWeight: FontWeight.w800,
+1132:                             ),
+1133:                           ),
+1134:                         ),
+1135:                       if (_error != null) ...[
+1136:                         const SizedBox(height: 8),
+1137:                         _InlineMessage(_error!, error: true),
+1138:                       ],
+1139:                     ],
+1140:                   ),
+1141:                 ),
+1142:       ),
+1143:       actions: [
+1144:         TextButton(
+1145:           onPressed: _busy ? null : () => Navigator.pop(context, false),
+1146:           child: const Text('Cancel'),
+1147:         ),
+1148:         FilledButton(
+1149:           onPressed: (_busy || packages == null || packages.isEmpty) ? null : _add,
+1150:           child: const Text('Add to bill'),
+1151:         ),
+1152:       ],
+1153:     );
+1154:   }
+1155: }
+===== lib\features\samgyup\table_session_sheet.dart : _AddGuestsDialog\( =====
+--- line 567
+  Future<void> _addGuests() async {
+    final added = await showDialog<bool>(
+      context: context,
+>>       builder: (_) => _AddGuestsDialog(sessionId: widget.sessionId),
+    );
+    if (added == true && mounted) {
+      setState(() {
+--- line 1040
+
+class _AddGuestsDialog extends ConsumerStatefulWidget {
+  final String sessionId;
+>>   const _AddGuestsDialog({required this.sessionId});
+
+  @override
+  ConsumerState<_AddGuestsDialog> createState() => _AddGuestsDialogState();
+===== lib\core\services\samgyup_service.dart : Future<.*addGuestPackage|Future<.*addGuests|Future<.*lateGuest =====
+--- line 324
+>>   Future<GuestPackage> addGuestPackage({
+    required String sessionId,
+    required SamgyupPackage package,
+    required GuestType type,
+    required int headCount,
+  }) async {
+    final session = await _openSession(sessionId);
+    final orderId = _orderIdOf(session);
+    final clock = computeClock(await _repo.clockEvents(sessionId), _now());
+    if (clock.stopped) {
+      throw const SamgyupException(
+        'The timer has ended. Start a new session for new guests.',
+      );
+    }
+
+    final GuestPackage g;
+    try {
+      g = GuestPackage.snapshot(
+        id: const Uuid().v4(),
+        sessionId: sessionId,
+        package: package,
+        type: type,
+        headCount: headCount,
+      );
+    } on ArgumentError catch (e) {
+      throw SamgyupException('${e.message}');
+    }
+
+    await _repo.addGuestPackage(g, orderId: orderId);
+    final res = await _ref
+        .read(checkoutServiceProvider)
+        .addToTab(
+          orderId: orderId,
+          hasKitchen: _hasKitchen,
+          items: [_packageLine(g)],
+          clearCart: false,
+        );
+    if (res.status == CheckoutStatus.error) {
+      // Undo: an inactive guest package never charges overtime.
+      await _repo.deactivateGuestPackage(g.id, orderId: orderId);
+      await _afterWrite(sessionId);
+===== lib\features\inventory\inventory_screen.dart : Promo|promo|dining|samgyup|Samgyup|TabBar|Tab\( =====
+--- line 14
+import 'widgets/inventory_filter.dart';
+import 'widgets/inventory_row.dart';
+import 'widgets/category_management_dialog.dart';
+>> import 'widgets/promo_settings_section.dart';
+import '../../core/models/staff.dart';
+import '../../core/providers/staff_provider.dart';
+// ── Filter state provider ─────────────────────────────────────────────────────
+
+final _filterProvider = StateProvider<InventoryFilterState>(
+  (ref) => const InventoryFilterState(),
+--- line 33
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isOwner = ref.watch(activeStaffProvider)?.role == StaffRole.owner;
+>>     if (!isOwner) return const _ProductsTab();
+
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        backgroundColor: AppColors.surface,
+        body: Column(
+--- line 45
+              color: Colors.white,
+              child: Align(
+                alignment: Alignment.centerLeft,
+>>                 child: TabBar(
+                  isScrollable: true,
+                  labelColor: AppColors.primary,
+                  unselectedLabelColor: AppColors.textSecondary,
+                  indicatorColor: AppColors.primary,
+                  dividerColor: AppColors.divider,
+                  labelStyle: const TextStyle(
+--- line 56
+                    fontWeight: FontWeight.w700,
+                  ),
+                  tabs: const [
+>>                     Tab(text: 'Products'),
+                    Tab(text: 'Promos & Packages'),
+                  ],
+                ),
+              ),
+            ),
+            const Expanded(
+--- line 57
+                  ),
+                  tabs: const [
+                    Tab(text: 'Products'),
+>>                     Tab(text: 'Promos & Packages'),
+                  ],
+                ),
+              ),
+            ),
+            const Expanded(
+              child: TabBarView(
+--- line 63
+              ),
+            ),
+            const Expanded(
+>>               child: TabBarView(
+                physics: NeverScrollableScrollPhysics(),
+                children: [_ProductsTab(), _PromosTab()],
+              ),
+            ),
+          ],
+        ),
+--- line 65
+            const Expanded(
+              child: TabBarView(
+                physics: NeverScrollableScrollPhysics(),
+>>                 children: [_ProductsTab(), _PromosTab()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+--- line 75
+  }
+}
+
+>> class _PromosTab extends StatelessWidget {
+  const _PromosTab();
+
+  @override
+  Widget build(BuildContext context) {
+    final isPhone = inventoryLayoutOf(context) == InventoryLayout.phone;
+    return Scaffold(
+--- line 76
+}
+
+class _PromosTab extends StatelessWidget {
+>>   const _PromosTab();
+
+  @override
+  Widget build(BuildContext context) {
+    final isPhone = inventoryLayoutOf(context) == InventoryLayout.phone;
+    return Scaffold(
+      backgroundColor: AppColors.surface,
+--- line 93
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.divider),
+            ),
+>>             child: const PromoSettingsSection(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+--- line 104
+// ── Products tab (the original inventory screen) ─────────────────────────────
+
+class _ProductsTab extends ConsumerWidget {
+>>   const _ProductsTab();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final inventoryState = ref.watch(inventoryProvider);
+    final filter = ref.watch(_filterProvider);
+    final layout = inventoryLayoutOf(context);
+===== lib\features\inventory\widgets\promo_settings_section.dart lines 1-60 =====
+1: // lib/features/settings/widgets/promo_settings_section.dart
+2: import 'package:flutter/material.dart';
+3: import 'package:flutter_riverpod/flutter_riverpod.dart';
+4: 
+5: import '../../../core/models/promo.dart';
+6: import '../../../core/providers/promo_provider.dart';
+7: import '../../../features/auth/auth_provider.dart';
+8: import '../../../shared/widgets/app_colors.dart';
+9: import 'promo_builder_dialog.dart';
+10: import 'inventory_shared.dart';
+11: 
+12: enum _PromoTypeFilter { all, bundle, buyXGetY }
+13: 
+14: class PromoSettingsSection extends ConsumerStatefulWidget {
+15:   const PromoSettingsSection({super.key});
+16: 
+17:   @override
+18:   ConsumerState<PromoSettingsSection> createState() =>
+19:       _PromoSettingsSectionState();
+20: }
+21: 
+22: class _PromoSettingsSectionState extends ConsumerState<PromoSettingsSection> {
+23:   String _search = '';
+24:   _PromoTypeFilter _typeFilter = _PromoTypeFilter.all;
+25: 
+26:   @override
+27:   Widget build(BuildContext context) {
+28:     final promosAsync = ref.watch(promoListProvider);
+29: 
+30:     return Column(
+31:       crossAxisAlignment: CrossAxisAlignment.start,
+32:       children: [
+33:         Row(
+34:           children: [
+35:             const Text(
+36:               'Promos & Packages',
+37:               style: TextStyle(
+38:                 fontSize: 16,
+39:                 fontWeight: FontWeight.w800,
+40:                 color: AppColors.textPrimary,
+41:               ),
+42:             ),
+43:             const Spacer(),
+44:             ElevatedButton.icon(
+45:               onPressed:
+46:                   () => showDialog(
+47:                     context: context,
+48:                     builder: (_) => const PromoBuilderDialog(),
+49:                   ),
+50:               icon: const Icon(Icons.add, size: 16),
+51:               label: const Text('Add Promo'),
+52:               style: ElevatedButton.styleFrom(
+53:                 backgroundColor: AppColors.primary,
+54:                 foregroundColor: Colors.white,
+55:                 padding: const EdgeInsets.symmetric(
+56:                   horizontal: 14,
+57:                   vertical: 10,
+58:                 ),
+59:                 shape: RoundedRectangleBorder(
+60:                   borderRadius: BorderRadius.circular(10),
+===== lib\features\settings\widgets\samgyup_package_settings_section.dart lines 1-150 =====
+1: // lib/features/settings/widgets/samgyup_package_settings_section.dart
+2: //
+3: // Manager-only editor for Samgyup packages and the products each one
+4: // includes. Writes go straight to Supabase (needs a connection, like the
+5: // table settings), then a pull refreshes the local copy on this device;
+6: // other devices pick the change up through realtime or their next pull.
+7: // Nothing is ever deleted: removing a product or package sets is_active =
+8: // false, and sessions already running keep their price snapshot.
+9: //
+10: // Source is ASCII-only on purpose (peso sign is \u20B1).
+11: 
+12: import 'package:flutter/material.dart';
+13: import 'package:flutter_riverpod/flutter_riverpod.dart';
+14: import 'package:uuid/uuid.dart';
+15: 
+16: import '../../../core/models/product.dart';
+17: import '../../../core/models/samgyup.dart';
+18: import '../../../core/providers/app_context_provider.dart';
+19: import '../../../core/services/connectivity_service.dart';
+20: import '../../../core/services/local_db_service.dart';
+21: import '../../../core/services/samgyup_repository.dart';
+22: import '../../../core/services/samgyup_sync_service.dart';
+23: import '../../../core/utils/money.dart';
+24: import '../../../shared/widgets/app_colors.dart';
+25: import '../../auth/auth_provider.dart';
+26: 
+27: const _peso = '\u20B1';
+28: 
+29: String _money(int? cents) =>
+30:     cents == null ? '-' : '$_peso${Money(cents).toPesosString()}';
+31: 
+32: final _packagesProvider = FutureProvider.autoDispose<List<SamgyupPackage>>((
+33:   ref,
+34: ) async {
+35:   ref.watch(samgyupRevisionProvider);
+36:   final biz = ref.watch(activeBusinessIdProvider);
+37:   if (biz == null) return const [];
+38:   return ref.read(samgyupRepositoryProvider).getPackages(biz, activeOnly: false);
+39: });
+40: 
+41: class SamgyupPackageSettingsSection extends ConsumerWidget {
+42:   const SamgyupPackageSettingsSection({super.key});
+43: 
+44:   Future<void> _edit(
+45:     BuildContext context,
+46:     WidgetRef ref, [
+47:     SamgyupPackage? pkg,
+48:   ]) async {
+49:     final saved = await showDialog<bool>(
+50:       context: context,
+51:       barrierDismissible: false,
+52:       builder: (_) => _PackageEditor(existing: pkg),
+53:     );
+54:     if (saved == true) ref.invalidate(_packagesProvider);
+55:   }
+56: 
+57:   @override
+58:   Widget build(BuildContext context, WidgetRef ref) {
+59:     final packages = ref.watch(_packagesProvider).value;
+60: 
+61:     return Column(
+62:       crossAxisAlignment: CrossAxisAlignment.start,
+63:       children: [
+64:         Row(
+65:           children: [
+66:             const Icon(
+67:               Icons.restaurant_menu_outlined,
+68:               size: 18,
+69:               color: AppColors.primary,
+70:             ),
+71:             const SizedBox(width: 8),
+72:             const Text(
+73:               'Samgyup packages',
+74:               style: TextStyle(
+75:                 fontSize: 14,
+76:                 fontWeight: FontWeight.w700,
+77:                 color: AppColors.textPrimary,
+78:               ),
+79:             ),
+80:             const Spacer(),
+81:             TextButton.icon(
+82:               onPressed: () => _edit(context, ref),
+83:               icon: const Icon(Icons.add, size: 16),
+84:               label: const Text('Add package'),
+85:             ),
+86:           ],
+87:         ),
+88:         const SizedBox(height: 8),
+89:         if (packages == null)
+90:           const Padding(
+91:             padding: EdgeInsets.all(12),
+92:             child: Center(child: CircularProgressIndicator()),
+93:           )
+94:         else if (packages.isEmpty)
+95:           const Text(
+96:             'No packages yet. Add one to start taking Samgyup tables.',
+97:             style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+98:           )
+99:         else
+100:           for (final p in packages)
+101:             Container(
+102:               margin: const EdgeInsets.only(bottom: 8),
+103:               decoration: BoxDecoration(
+104:                 color: AppColors.surface,
+105:                 borderRadius: BorderRadius.circular(10),
+106:                 border: Border.all(color: AppColors.divider),
+107:               ),
+108:               child: ListTile(
+109:                 dense: true,
+110:                 onTap: () => _edit(context, ref, p),
+111:                 title: Text(
+112:                   p.name,
+113:                   style: TextStyle(
+114:                     fontSize: 14,
+115:                     fontWeight: FontWeight.w700,
+116:                     color:
+117:                         p.isActive
+118:                             ? AppColors.textPrimary
+119:                             : AppColors.textSecondary,
+120:                   ),
+121:                 ),
+122:                 subtitle: Text(
+123:                   'Adult ${_money(p.priceAdultCents)}  '
+124:                   'Child ${_money(p.priceChildCents)}  '
+125:                   'Senior ${_money(p.priceSeniorCents)}\n'
+126:                   '${p.timeLimitMinutes} min'
+127:                   '${p.overtimeFeeCents > 0 ? '  overtime ${_money(p.overtimeFeeCents)} per ${p.overtimeBlockMinutes} min' : ''}',
+128:                   style: const TextStyle(fontSize: 11),
+129:                 ),
+130:                 isThreeLine: true,
+131:                 trailing:
+132:                     p.isActive
+133:                         ? const Icon(Icons.chevron_right)
+134:                         : const Text(
+135:                           'Inactive',
+136:                           style: TextStyle(
+137:                             fontSize: 11,
+138:                             color: AppColors.textSecondary,
+139:                           ),
+140:                         ),
+141:               ),
+142:             ),
+143:       ],
+144:     );
+145:   }
+146: }
+147: 
+148: // â”€â”€ Editor dialog â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+149: 
+150: class _ItemDraft {
+===== lib\features\settings\settings_screen.dart : SamgyupPackageSettingsSection|samgyup =====
+--- line 27
+    show StaffSettingsSection, OwnerPinSection;
+import 'widgets/sync_issues_section.dart';
+import 'widgets/table_settings_section.dart';
+>> import 'widgets/samgyup_package_settings_section.dart';
+
+class SettingsScreen extends ConsumerWidget {
+  final FeatureManager featureManager;
+  const SettingsScreen({super.key, required this.featureManager});
+--- line 125
+
+              if (isRestaurant &&
+                  isManager &&
+>>                   ref.watch(featureManagerProvider).isSamgyupMode) ...[
+                const SizedBox(height: 16),
+                _SectionCard(child: const SamgyupPackageSettingsSection()),
+              ],
+
+--- line 127
+                  isManager &&
+                  ref.watch(featureManagerProvider).isSamgyupMode) ...[
+                const SizedBox(height: 16),
+>>                 _SectionCard(child: const SamgyupPackageSettingsSection()),
+              ],
+
+              // ── Printer — all POS roles ───────────────────────────────
+              const SizedBox(height: 16),

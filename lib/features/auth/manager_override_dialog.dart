@@ -7,6 +7,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/services/pin_throttle.dart';
 
 import '../../core/models/staff.dart';
 import '../../core/services/audit_service.dart';
@@ -66,6 +67,17 @@ class _ManagerOverrideDialogState
 
   Future<void> _verify() async {
     if (_pin.length < 4) return;
+    final throttle = PinThrottle();
+    final locked = await throttle.remainingLock('override');
+    if (!mounted) return;
+    if (locked != null) {
+      HapticFeedback.heavyImpact();
+      setState(() {
+        _pin = '';
+        _error = PinThrottle.lockMessage(locked);
+      });
+      return;
+    }
     setState(() => _checking = true);
 
     // Find a manager or owner whose PIN matches
@@ -106,6 +118,8 @@ class _ManagerOverrideDialogState
     if (!mounted) return;
 
     if (match != null) {
+      await throttle.recordSuccess('override');
+      if (!mounted) return;
       HapticFeedback.mediumImpact();
       // Audit the override approval
       await ref
@@ -118,10 +132,15 @@ class _ManagerOverrideDialogState
           );
       if (mounted) Navigator.of(context).pop(match);
     } else {
+      final lock = await throttle.recordFailure('override');
+      if (!mounted) return;
       HapticFeedback.heavyImpact();
       setState(() {
         _pin = '';
-        _error = 'Incorrect PIN or insufficient role.';
+        _error =
+            lock != null
+                ? PinThrottle.lockMessage(lock)
+                : 'Incorrect PIN or insufficient role.';
         _checking = false;
       });
     }

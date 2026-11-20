@@ -49,6 +49,18 @@ import 'local_db_service.dart';
 import 'samgyup_repository.dart';
 import 'sync_queue_service.dart';
 
+/// One product + quantity in a refill basket.
+class RefillLine {
+  final Product product;
+  final ProductVariant? variant;
+  final int quantity;
+  const RefillLine({
+    required this.product,
+    this.variant,
+    required this.quantity,
+  });
+}
+
 final samgyupServiceProvider = Provider<SamgyupService>(
   (ref) => SamgyupService(ref),
 );
@@ -244,16 +256,28 @@ class SamgyupService {
       debugPrint('[Samgyup] shift lookup failed, session unstamped: $e');
     }
 
-    final order = await _ref
-        .read(orderServiceProvider)
-        .placeOrder(
-          businessId: businessId,
-          items: [for (final g in gps) _packageLine(g)],
-          tableId: tableId,
-          taxRate: _ref.read(businessConfigProvider)?.taxRate ?? 0.0,
-          cashierId: staff.id,
-          shiftId: shiftId,
+    final Order order;
+    try {
+      order = await _ref
+          .read(orderServiceProvider)
+          .placeOrder(
+            businessId: businessId,
+            items: [for (final g in gps) _packageLine(g)],
+            tableId: tableId,
+            taxRate: _ref.read(businessConfigProvider)?.taxRate ?? 0.0,
+            cashierId: staff.id,
+            shiftId: shiftId,
+          );
+    } catch (e) {
+      if (e.toString().contains('orders_one_open_per_table_uidx')) {
+        unawaited(_ref.read(tableProvider.notifier).refresh());
+        throw SamgyupException(
+          'Table $tableName was just opened on another device. '
+          'Tap it again to see the running session.',
         );
+      }
+      rethrow;
+    }
 
     final startedAt = _now();
     final session = SamgyupSession(
@@ -583,6 +607,110 @@ class SamgyupService {
     return RefillResult(round: res.round ?? 0, pendingSync: res.pendingSync);
   }
 
+  /// Sends several refills as ONE kitchen round. Every line is checked
+  /// against its allowance first; if any line fails, nothing is sent.
+  Future<RefillResult> refillBatch({
+    required String sessionId,
+    required List<RefillLine> lines,
+  }) => _serial(
+    sessionId,
+    () => _refillBatch(sessionId: sessionId, lines: lines),
+  );
+
+  Future<RefillResult> _refillBatch({
+    required String sessionId,
+    required List<RefillLine> lines,
+  }) async {
+    if (lines.isEmpty) throw const SamgyupException('Nothing to send.');
+    final session = await _openSession(sessionId);
+    final orderId = _orderIdOf(session);
+    final staff = _staff();
+    final clock = computeClock(await _repo.clockEvents(sessionId), _now());
+    if (clock.startedAt == null || clock.stopped) {
+      throw const SamgyupException(
+        'The timer has ended. Add these as a la carte items instead.',
+      );
+    }
+
+    // Validate every line before anything is written.
+    for (final l in lines) {
+      if (l.quantity <= 0) {
+        throw SamgyupException('${l.product.name}: quantity must be 1 or more.');
+      }
+      final a = await allowance(sessionId, l.product.id);
+      if (!a.included) {
+        throw SamgyupException(
+          '${l.product.name} is not part of these guests\' packages.',
+        );
+      }
+      final left = a.remaining;
+      if (left != null && l.quantity > left) {
+        throw SamgyupException(
+          left == 0
+              ? '${l.product.name} limit reached for this table.'
+              : 'Only $left more ${l.product.name} allowed for this table.',
+        );
+      }
+    }
+
+    final res = await _ref
+        .read(checkoutServiceProvider)
+        .addToTab(
+          orderId: orderId,
+          hasKitchen: _hasKitchen,
+          items: [
+            for (final l in lines)
+              CartItem.refill(
+                product: l.product,
+                variant: l.variant,
+                quantity: l.quantity,
+              ),
+          ],
+          clearCart: false,
+        );
+    if (res.status == CheckoutStatus.error) {
+      throw SamgyupException(res.errorMessage ?? 'Could not send the refills.');
+    }
+
+    try {
+      for (final l in lines) {
+        await _repo.addRefill(
+          Refill(
+            id: const Uuid().v4(),
+            businessId: session.businessId,
+            sessionId: sessionId,
+            orderId: orderId,
+            productId: l.product.id,
+            variantId: l.variant?.id,
+            productName: l.product.name,
+            quantity: l.quantity,
+            staffId: staff.id,
+            createdAt: _now(),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('[Samgyup] refill rows failed after bill lines landed: $e');
+      throw const SamgyupException(
+        'The refills were sent, but could not be counted against the limit. '
+        'Tell a manager.',
+      );
+    }
+    await _afterWrite(sessionId);
+    _audit(
+      AuditAction.samgyupRefill,
+      'Refill basket: ${lines.map((l) => '${l.quantity}x ${l.product.name}').join(', ')}',
+      sessionId,
+      {
+        'items': [
+          for (final l in lines)
+            {'product_id': l.product.id, 'quantity': l.quantity},
+        ],
+      },
+    );
+    return RefillResult(round: res.round ?? 0, pendingSync: res.pendingSync);
+  }
+
   // ── Stop and bill ──────────────────────────────────────────────────────
 
   List<_OvertimeDue> _overtimeDue(
@@ -746,6 +874,34 @@ class SamgyupService {
       if (done) await _afterWrite(s.id);
     } catch (e) {
       debugPrint('[Samgyup] cancelForVoidedOrder failed (non-fatal): $e');
+    }
+  }
+
+  /// True when this order exists locally and is cancelled. Never throws.
+  Future<bool> orderIsCancelled(String orderId) async {
+    try {
+      final businessId = _ref.read(activeBusinessIdProvider);
+      if (businessId == null) return false;
+      final orders =
+          await _ref.read(localDbServiceProvider).getOrders(businessId);
+      final o = orders.where((x) => x.id == orderId).firstOrNull;
+      return o != null && o.status == OrderStatus.cancelled;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Call after a single-item void. Cancels the session only if the order
+  /// ended up cancelled. Cheap no-op when the order has no session.
+  Future<void> cancelIfOrderCancelled(String orderId) async {
+    try {
+      final s = await _repo.sessionForOrder(orderId);
+      if (s == null || !s.isOpen) return;
+      if (await orderIsCancelled(orderId)) {
+        await cancelForVoidedOrder(orderId);
+      }
+    } catch (e) {
+      debugPrint('[Samgyup] cancelIfOrderCancelled failed (non-fatal): $e');
     }
   }
 }

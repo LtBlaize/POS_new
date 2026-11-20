@@ -1,93 +1,19 @@
-//lib/features/samgyup/samgyup_home.dart
+// lib/features/samgyup/samgyup_home.dart
+//
+// Samgyup landing screen: floor plan of tables, plus a Quick sale toggle for
+// walk-in items. Tapping a free table starts a session; tapping a busy table
+// opens its live session sheet.
+
 import 'package:flutter/material.dart';
-import '../tables/floor_plan_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/models/samgyup.dart';
-import '../../core/providers/app_context_provider.dart';
-import '../../core/services/local_db_service.dart';
-import '../../core/services/samgyup_repository.dart';
 import '../../core/services/samgyup_service.dart';
-import '../tables/table_provider.dart';
+
+import '../../core/services/samgyup_repository.dart';
 import '../../core/services/samgyup_sync_service.dart';
-
-/// TEMPORARY test bar. Delete when the real Samgyup UI exists.
-class SamgyupDevBar extends ConsumerWidget {
-  const SamgyupDevBar({super.key});
-
-  static bool _busy = false;
-
-  Future<void> _run(BuildContext c, Future<String> Function() job) async {
-    if (_busy) return;
-    _busy = true;
-    final m = ScaffoldMessenger.of(c);
-    try {
-      m.showSnackBar(SnackBar(content: Text(await job())));
-    } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('$e'), backgroundColor: Colors.red));
-    } finally {
-      _busy = false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final svc = ref.read(samgyupServiceProvider);
-    final repo = ref.read(samgyupRepositoryProvider);
-
-    Future<SamgyupSession> openSession() async {
-      final t = ref.read(tableProvider);
-      final id = t.selectedTableName == null
-          ? null
-          : t.uuidForTable(t.selectedTableName!);
-      final bySel = id == null ? null : await repo.openSessionForTable(id);
-      if (bySel != null) return bySel;
-      final all = await repo.openSessions(ref.read(activeBusinessIdProvider)!);
-      if (all.isEmpty) {
-        throw const SamgyupException('No open session.');
-      }
-      return all.last; // newest open session
-    }
-
-    return Wrap(spacing: 8, children: [
-      ElevatedButton(
-        onPressed: () => _run(context, () async {
-          final table = ref.read(tableProvider).selectedTableName;
-          if (table == null) throw const SamgyupException('Select a table first.');
-          final biz = ref.read(activeBusinessIdProvider)!;
-          final pkgs = await repo.getPackages(biz);
-          if (pkgs.isEmpty) throw const SamgyupException('No packages in local DB.');
-          await svc.startSession(
-            tableName: table,
-            guests: [GuestSelection(package: pkgs.first, type: GuestType.adult, headCount: 2)],
-          );
-          return 'Started at $table (2 adults)';
-        }),
-        child: const Text('Start 2 adults'),
-      ),
-      ElevatedButton(
-        onPressed: () => _run(context, () async {
-          final s = await openSession();
-          final guests = await repo.guestPackages(s.id);
-          final items = await repo.getPackageItems(guests.first.packageId);
-          if (items.isEmpty) throw const SamgyupException('Package has no items.');
-          final products = await ref.read(localDbServiceProvider).getProducts(s.businessId);
-          final p = products.firstWhere((x) => x.id == items.first.productId);
-          await svc.refill(sessionId: s.id, product: p);
-          return 'Refilled 1 x ${p.name}';
-        }),
-        child: const Text('Refill 1'),
-      ),
-      ElevatedButton(
-        onPressed: () => _run(context, () async {
-          final s = await openSession();
-          final r = await svc.stopAndBill(s.id);
-          return 'Stopped. Overtime cents: ${r.overtimeCents}';
-        }),
-        child: const Text('Stop & bill'),
-      ),
-    ]);
-  }
-}
+import '../tables/floor_plan_view.dart';
+import '../tables/table_provider.dart';
+import 'table_session_sheet.dart';
+import 'table_timer_widgets.dart';
 
 class SamgyupHome extends ConsumerStatefulWidget {
   final Widget quickSale;
@@ -99,6 +25,71 @@ class SamgyupHome extends ConsumerStatefulWidget {
 
 class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
   bool _quick = false;
+
+  /// Called by the floor plan for every table tap. The return value tells the
+  /// floor plan what to do next: 'pay' / 'add' run its existing flows,
+  /// 'default' falls back to its standard behaviour, null does nothing.
+  Future<String?> _onTableTap(TableEntry table) async {
+    final id = table.uuid;
+    if (id == null) return 'default';
+
+    final open = await ref
+        .read(samgyupRepositoryProvider)
+        .openSessionForTable(id);
+    if (!mounted) return null;
+
+    if (open != null) {
+      // Order was cancelled elsewhere (e.g. voided from Orders): the session
+      // can never be paid, so offer to close it instead of a dead-end toast.
+      final oid = open.orderId;
+      if (oid != null &&
+          await ref.read(samgyupServiceProvider).orderIsCancelled(oid)) {
+        if (!mounted) return null;
+        final close = await showDialog<bool>(
+          context: context,
+          builder:
+              (ctx) => AlertDialog(
+                title: Text('Table ${table.name}'),
+                content: const Text(
+                  'This session\u0027s order was cancelled, so it can\u0027t '
+                  'be paid. Close the session and free the table?',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Keep'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Close session'),
+                  ),
+                ],
+              ),
+        );
+        if (close == true) {
+          await ref.read(samgyupServiceProvider).cancelForVoidedOrder(oid);
+        }
+        return null;
+      }
+      if (!mounted) return null;
+      return showTableSessionSheet(
+        context,
+        session: open,
+        tableName: table.name,
+      );
+    }
+
+    // Busy with a normal (non-Samgyup) tab: keep the standard behaviour.
+    if (table.status == TableStatus.occupied) return 'default';
+
+    final started = await showStartSessionSheet(context, table.name);
+    if (!mounted || started == null) return null;
+    return showTableSessionSheet(
+      context,
+      session: started,
+      tableName: table.name,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -128,8 +119,24 @@ class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
             ],
           ),
         ),
-        if (!_quick) const Padding(padding: EdgeInsets.all(8), child: SamgyupDevBar()),        
-        Expanded(child: _quick ? widget.quickSale : const FloorPlanView()),
+        if (!_quick) const SamgyupAlertStrip(),
+        Expanded(
+          child:
+              _quick
+                  ? widget.quickSale
+                  : FloorPlanView(
+                    onTableTap: _onTableTap,
+                    // Live countdown on busy tiles instead of "Busy".
+                    statusBuilder:
+                        (t) =>
+                            t.status == TableStatus.occupied && t.uuid != null
+                                ? TableTimerPill(tableId: t.uuid!)
+                                : null,
+                    // Fired after "Add items" sets the open tab: jump to the
+                    // item screen so the cashier can add to that bill.
+                    onSelectTable: (_) => setState(() => _quick = true),
+                  ),
+        ),
       ],
     );
   }

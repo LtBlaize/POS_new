@@ -176,6 +176,7 @@ class StaffListNotifier extends StateNotifier<AsyncValue<List<StaffMember>>> {
     required StaffRole role,
     required String pin,
     int? maxStaffAccounts,
+    bool autoLock = true,
   }) async {
     if (_businessId == null) return;
 
@@ -205,7 +206,8 @@ class StaffListNotifier extends StateNotifier<AsyncValue<List<StaffMember>>> {
       role: role,
       pinHash: StaffMember.hashPin(pin, salt),
       pinSalt: salt,
-      isActive: true,
+        isActive: true,
+        autoLock: autoLock,
     );
 
     if (_isOnline) {
@@ -228,7 +230,8 @@ class StaffListNotifier extends StateNotifier<AsyncValue<List<StaffMember>>> {
           role: role,
           pinHash: StaffMember.hashPin(pin, salt),
           pinSalt: salt,
-          isActive: true,
+        isActive: true,
+        autoLock: autoLock,
         ),
       ]);
     }
@@ -239,11 +242,13 @@ class StaffListNotifier extends StateNotifier<AsyncValue<List<StaffMember>>> {
     required String name,
     required StaffRole role,
     String? newPin,
+    bool? autoLock,
   }) async {
     final data = <String, dynamic>{
       'name': name,
       'role': role.value,
       'updated_at': DateTime.now().toIso8601String(),
+      if (autoLock != null) 'auto_lock': autoLock,
     };
     if (newPin != null && newPin.isNotEmpty) {
       final salt = StaffMember.generateSalt();

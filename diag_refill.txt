@@ -1,0 +1,861 @@
+﻿===== lib\core\services\samgyup_service.dart : Future<.*(addRefill|refill|Refill) =====
+--- line 466
+>>   Future<RefillAllowance> allowance(String sessionId, String productId) async {
+    final session = await _repo.sessionById(sessionId);
+    if (session == null) {
+      return const RefillAllowance(
+        included: false,
+        unlimited: false,
+        allowed: 0,
+        used: 0,
+      );
+    }
+    final items = await _repo.activeItemsForProduct(
+      session.businessId,
+      productId,
+    );
+    final byPackage = {for (final i in items) i.packageId: i};
+    var included = false, unlimited = false, allowed = 0;
+    for (final g in await _repo.guestPackages(sessionId)) {
+      if (!g.isActive) continue;
+      final item = byPackage[g.packageId];
+      if (item == null) continue;
+      included = true;
+      if (item.maxPerHead == null) {
+        unlimited = true;
+      } else {
+        allowed += item.maxPerHead! * g.headCount;
+      }
+    }
+    final used = (await _repo.refills(sessionId))
+        .where((r) => r.productId == productId)
+        .fold<int>(0, (s, r) => s + r.quantity);
+    return RefillAllowance(
+      included: included,
+      unlimited: unlimited,
+      allowed: allowed,
+      used: used,
+    );
+  }
+
+  Future<RefillResult> refill({
+    required String sessionId,
+    required Product product,
+    ProductVariant? variant,
+    int quantity = 1,
+  }) => _serial(
+    sessionId,
+    () => _refill(
+      sessionId: sessionId,
+      product: product,
+      variant: variant,
+      quantity: quantity,
+    ),
+  );
+
+  Future<RefillResult> _refill({
+    required String sessionId,
+    required Product product,
+    ProductVariant? variant,
+    int quantity = 1,
+  }) async {
+    if (quantity <= 0) throw const SamgyupException('Quantity must be 1 or more.');
+    final session = await _openSession(sessionId);
+--- line 504
+>>   Future<RefillResult> refill({
+    required String sessionId,
+    required Product product,
+    ProductVariant? variant,
+    int quantity = 1,
+  }) => _serial(
+    sessionId,
+    () => _refill(
+      sessionId: sessionId,
+      product: product,
+      variant: variant,
+      quantity: quantity,
+    ),
+  );
+
+  Future<RefillResult> _refill({
+    required String sessionId,
+    required Product product,
+    ProductVariant? variant,
+    int quantity = 1,
+  }) async {
+    if (quantity <= 0) throw const SamgyupException('Quantity must be 1 or more.');
+    final session = await _openSession(sessionId);
+    final orderId = _orderIdOf(session);
+    final staff = _staff();
+    final clock = computeClock(await _repo.clockEvents(sessionId), _now());
+    if (clock.startedAt == null || clock.stopped) {
+      throw const SamgyupException(
+        'The timer has ended. Add this as an à la carte item instead.',
+      );
+    }
+
+    final a = await allowance(sessionId, product.id);
+    if (!a.included) {
+      throw SamgyupException(
+        '${product.name} is not part of these guests\' packages. '
+        'Add it as an à la carte item.',
+      );
+    }
+    final left = a.remaining;
+    if (left != null && quantity > left) {
+      throw SamgyupException(
+        left == 0
+            ? '${product.name} limit reached for this table.'
+            : 'Only $left more ${product.name} allowed for this table.',
+      );
+    }
+
+    final res = await _ref
+        .read(checkoutServiceProvider)
+        .addToTab(
+          orderId: orderId,
+          hasKitchen: _hasKitchen,
+          items: [
+            CartItem.refill(product: product, variant: variant, quantity: quantity),
+          ],
+          clearCart: false,
+        );
+    if (res.status == CheckoutStatus.error) {
+      throw SamgyupException(res.errorMessage ?? 'Could not send the refill.');
+    }
+--- line 519
+>>   Future<RefillResult> _refill({
+    required String sessionId,
+    required Product product,
+    ProductVariant? variant,
+    int quantity = 1,
+  }) async {
+    if (quantity <= 0) throw const SamgyupException('Quantity must be 1 or more.');
+    final session = await _openSession(sessionId);
+    final orderId = _orderIdOf(session);
+    final staff = _staff();
+    final clock = computeClock(await _repo.clockEvents(sessionId), _now());
+    if (clock.startedAt == null || clock.stopped) {
+      throw const SamgyupException(
+        'The timer has ended. Add this as an à la carte item instead.',
+      );
+    }
+
+    final a = await allowance(sessionId, product.id);
+    if (!a.included) {
+      throw SamgyupException(
+        '${product.name} is not part of these guests\' packages. '
+        'Add it as an à la carte item.',
+      );
+    }
+    final left = a.remaining;
+    if (left != null && quantity > left) {
+      throw SamgyupException(
+        left == 0
+            ? '${product.name} limit reached for this table.'
+            : 'Only $left more ${product.name} allowed for this table.',
+      );
+    }
+
+    final res = await _ref
+        .read(checkoutServiceProvider)
+        .addToTab(
+          orderId: orderId,
+          hasKitchen: _hasKitchen,
+          items: [
+            CartItem.refill(product: product, variant: variant, quantity: quantity),
+          ],
+          clearCart: false,
+        );
+    if (res.status == CheckoutStatus.error) {
+      throw SamgyupException(res.errorMessage ?? 'Could not send the refill.');
+    }
+
+    try {
+      await _repo.addRefill(
+        Refill(
+          id: const Uuid().v4(),
+          businessId: session.businessId,
+          sessionId: sessionId,
+          orderId: orderId,
+          productId: product.id,
+          variantId: variant?.id,
+          productName: product.name,
+          quantity: quantity,
+          staffId: staff.id,
+          createdAt: _now(),
+        ),
+===== lib\features\samgyup\table_session_sheet.dart : efill|Limit reached|maxPerHead|max_per_head =====
+--- line 5
+// lib/features/samgyup/table_session_sheet.dart
+//
+// The real Samgyup table UI. Two entry points:
+//   showStartSessionSheet  free table  -> choose packages + guests -> session
+>> //   showTableSessionSheet  busy table  -> live timer, refills, late guests,
+//                                         pause/resume/extend, stop & bill
+//
+// All business rules stay in SamgyupService; this file only collects input
+// and shows state. Source is ASCII-only on purpose (peso sign is \u20B1).
+
+import 'dart:async';
+
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+--- line 50
+  GuestType.child => 'Child',
+  GuestType.senior => 'Senior',
+};
+
+// ── Data for the session sheet ───────────────────────────────────────────────
+
+>> class _RefillOption {
+  final SamgyupPackageItem item;
+  final RefillAllowance allowance;
+  const _RefillOption(this.item, this.allowance);
+}
+
+class _SessionData {
+  final SamgyupSession session;
+  final List<GuestPackage> guests;
+  final List<ClockEvent> events;
+  final List<_RefillOption> options;
+--- line 52
+};
+
+// ── Data for the session sheet ───────────────────────────────────────────────
+
+class _RefillOption {
+  final SamgyupPackageItem item;
+>>   final RefillAllowance allowance;
+  const _RefillOption(this.item, this.allowance);
+}
+
+class _SessionData {
+  final SamgyupSession session;
+  final List<GuestPackage> guests;
+  final List<ClockEvent> events;
+  final List<_RefillOption> options;
+  const _SessionData({
+    required this.session,
+--- line 53
+
+// ── Data for the session sheet ───────────────────────────────────────────────
+
+class _RefillOption {
+  final SamgyupPackageItem item;
+  final RefillAllowance allowance;
+>>   const _RefillOption(this.item, this.allowance);
+}
+
+class _SessionData {
+  final SamgyupSession session;
+  final List<GuestPackage> guests;
+  final List<ClockEvent> events;
+  final List<_RefillOption> options;
+  const _SessionData({
+    required this.session,
+    required this.guests,
+--- line 60
+}
+
+class _SessionData {
+  final SamgyupSession session;
+  final List<GuestPackage> guests;
+  final List<ClockEvent> events;
+>>   final List<_RefillOption> options;
+  const _SessionData({
+    required this.session,
+    required this.guests,
+    required this.events,
+    required this.options,
+  });
+}
+
+/// Re-queries whenever a local Samgyup write or a pull-merge bumps the
+/// revision, so the sheet follows changes made on other devices too.
+--- line 89
+      final byProduct = <String, SamgyupPackageItem>{};
+      for (final g in guests) {
+        for (final i in await repo.getPackageItems(g.packageId)) {
+          byProduct.putIfAbsent(i.productId, () => i);
+        }
+      }
+>>       final options = <_RefillOption>[];
+      for (final i in byProduct.values) {
+        options.add(_RefillOption(i, await svc.allowance(sessionId, i.productId)));
+      }
+      options.sort((a, b) => a.item.productName.compareTo(b.item.productName));
+
+      return _SessionData(
+        session: session,
+        guests: guests,
+        events: events,
+        options: options,
+--- line 91
+        for (final i in await repo.getPackageItems(g.packageId)) {
+          byProduct.putIfAbsent(i.productId, () => i);
+        }
+      }
+      final options = <_RefillOption>[];
+      for (final i in byProduct.values) {
+>>         options.add(_RefillOption(i, await svc.allowance(sessionId, i.productId)));
+      }
+      options.sort((a, b) => a.item.productName.compareTo(b.item.productName));
+
+      return _SessionData(
+        session: session,
+        guests: guests,
+        events: events,
+        options: options,
+      );
+    });
+--- line 648
+      return r.waived
+          ? 'Timer stopped. Overtime ${_money(r.overtimeCents)} waived.'
+          : 'Timer stopped. Overtime ${_money(r.overtimeCents)} added.';
+    });
+  }
+
+>>   Future<void> _refill(_RefillOption o, List<Product> products) => _run(() async {
+    final p = products.where((x) => x.id == o.item.productId).firstOrNull;
+    if (p == null) {
+      throw const SamgyupException('That product is not in the local menu.');
+    }
+    await _svc.refill(sessionId: widget.sessionId, product: p);
+    return 'Refilled 1 x ${p.name}';
+  });
+
+  @override
+  Widget build(BuildContext context) {
+--- line 653
+
+  Future<void> _refill(_RefillOption o, List<Product> products) => _run(() async {
+    final p = products.where((x) => x.id == o.item.productId).firstOrNull;
+    if (p == null) {
+      throw const SamgyupException('That product is not in the local menu.');
+    }
+>>     await _svc.refill(sessionId: widget.sessionId, product: p);
+    return 'Refilled 1 x ${p.name}';
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final async = ref.watch(_sessionDataProvider(widget.sessionId));
+    final d = async.value;
+
+    if (d == null) {
+      return SizedBox(
+--- line 654
+  Future<void> _refill(_RefillOption o, List<Product> products) => _run(() async {
+    final p = products.where((x) => x.id == o.item.productId).firstOrNull;
+    if (p == null) {
+      throw const SamgyupException('That product is not in the local menu.');
+    }
+    await _svc.refill(sessionId: widget.sessionId, product: p);
+>>     return 'Refilled 1 x ${p.name}';
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final async = ref.watch(_sessionDataProvider(widget.sessionId));
+    final d = async.value;
+
+    if (d == null) {
+      return SizedBox(
+        height: 220,
+--- line 861
+                  ),
+                  icon: const Icon(Icons.payments_outlined),
+                  label: const Text('Take payment'),
+                ),
+              ),
+
+>>             // Refills
+            if (!clock.stopped && d.options.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              const Text(
+                'Refills (included in the package)',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              for (final o in d.options)
+                _RefillTile(
+                  option: o,
+--- line 865
+              ),
+
+            // Refills
+            if (!clock.stopped && d.options.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              const Text(
+>>                 'Refills (included in the package)',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              for (final o in d.options)
+                _RefillTile(
+                  option: o,
+                  busy: _busy,
+                  onRefill: () => _refill(o, products),
+                ),
+            ],
+--- line 870
+              const Text(
+                'Refills (included in the package)',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              for (final o in d.options)
+>>                 _RefillTile(
+                  option: o,
+                  busy: _busy,
+                  onRefill: () => _refill(o, products),
+                ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+--- line 873
+              ),
+              const SizedBox(height: 6),
+              for (final o in d.options)
+                _RefillTile(
+                  option: o,
+                  busy: _busy,
+>>                   onRefill: () => _refill(o, products),
+                ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _GuestRow extends StatelessWidget {
+--- line 945
+        ],
+      ),
+    );
+  }
+}
+
+>> class _RefillTile extends StatelessWidget {
+  final _RefillOption option;
+  final bool busy;
+  final VoidCallback onRefill;
+  const _RefillTile({
+    required this.option,
+    required this.busy,
+    required this.onRefill,
+  });
+
+  @override
+--- line 946
+      ),
+    );
+  }
+}
+
+class _RefillTile extends StatelessWidget {
+>>   final _RefillOption option;
+  final bool busy;
+  final VoidCallback onRefill;
+  const _RefillTile({
+    required this.option,
+    required this.busy,
+    required this.onRefill,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+--- line 948
+  }
+}
+
+class _RefillTile extends StatelessWidget {
+  final _RefillOption option;
+  final bool busy;
+>>   final VoidCallback onRefill;
+  const _RefillTile({
+    required this.option,
+    required this.busy,
+    required this.onRefill,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final a = option.allowance;
+    final remaining = a.remaining;
+--- line 949
+}
+
+class _RefillTile extends StatelessWidget {
+  final _RefillOption option;
+  final bool busy;
+  final VoidCallback onRefill;
+>>   const _RefillTile({
+    required this.option,
+    required this.busy,
+    required this.onRefill,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final a = option.allowance;
+    final remaining = a.remaining;
+    final String sub =
+--- line 952
+  final _RefillOption option;
+  final bool busy;
+  final VoidCallback onRefill;
+  const _RefillTile({
+    required this.option,
+    required this.busy,
+>>     required this.onRefill,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final a = option.allowance;
+    final remaining = a.remaining;
+    final String sub =
+        a.unlimited
+            ? 'Unlimited  (${a.used} served)'
+            : '${a.used} of ${a.allowed} used';
+--- line 973
+      contentPadding: EdgeInsets.zero,
+      title: Text(
+        option.item.productName,
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(
+>>         exhausted ? 'Limit reached' : sub,
+        style: TextStyle(
+          fontSize: 11,
+          color: exhausted ? AppColors.danger : AppColors.textSecondary,
+        ),
+      ),
+      trailing: IconButton(
+        tooltip: 'Refill 1',
+        icon: const Icon(Icons.add_circle, size: 28),
+        color: AppColors.primary,
+        onPressed: (busy || exhausted) ? null : onRefill,
+--- line 980
+        style: TextStyle(
+          fontSize: 11,
+          color: exhausted ? AppColors.danger : AppColors.textSecondary,
+        ),
+      ),
+      trailing: IconButton(
+>>         tooltip: 'Refill 1',
+        icon: const Icon(Icons.add_circle, size: 28),
+        color: AppColors.primary,
+        onPressed: (busy || exhausted) ? null : onRefill,
+      ),
+    );
+  }
+}
+
+// ── Late arrivals ────────────────────────────────────────────────────────────
+
+--- line 983
+        ),
+      ),
+      trailing: IconButton(
+        tooltip: 'Refill 1',
+        icon: const Icon(Icons.add_circle, size: 28),
+        color: AppColors.primary,
+>>         onPressed: (busy || exhausted) ? null : onRefill,
+      ),
+    );
+  }
+}
+
+// ── Late arrivals ────────────────────────────────────────────────────────────
+
+class _AddGuestsDialog extends ConsumerStatefulWidget {
+  final String sessionId;
+  const _AddGuestsDialog({required this.sessionId});
+===== lib\features\settings\widgets\samgyup_package_settings_section.dart : maxPerHead|max_per_head|Max per =====
+--- line 154
+// ── Editor dialog ────────────────────────────────────────────────────────────
+
+class _ItemDraft {
+  final String productId;
+  final String name;
+  final TextEditingController max; // empty = unlimited
+>>   _ItemDraft({required this.productId, required this.name, int? maxPerHead})
+    : max = TextEditingController(text: maxPerHead?.toString() ?? '');
+}
+
+class _PackageEditor extends ConsumerStatefulWidget {
+  final SamgyupPackage? existing;
+  const _PackageEditor({this.existing});
+
+  @override
+  ConsumerState<_PackageEditor> createState() => _PackageEditorState();
+}
+--- line 155
+
+class _ItemDraft {
+  final String productId;
+  final String name;
+  final TextEditingController max; // empty = unlimited
+  _ItemDraft({required this.productId, required this.name, int? maxPerHead})
+>>     : max = TextEditingController(text: maxPerHead?.toString() ?? '');
+}
+
+class _PackageEditor extends ConsumerStatefulWidget {
+  final SamgyupPackage? existing;
+  const _PackageEditor({this.existing});
+
+  @override
+  ConsumerState<_PackageEditor> createState() => _PackageEditorState();
+}
+
+--- line 236
+            .getPackageItems(p.id, activeOnly: false);
+        for (final i in _existingItems.where((i) => i.isActive)) {
+          _items.add(
+            _ItemDraft(
+              productId: i.productId,
+              name: i.productName,
+>>               maxPerHead: i.maxPerHead,
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      _error = 'Could not load products: $e';
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+--- line 322
+      if (t.isEmpty) {
+        maxes[i.productId] = null;
+        continue;
+      }
+      final v = int.tryParse(t);
+      if (v == null || v <= 0) {
+>>         setState(() => _error = 'Max per head for ${i.name} must be 1 or more.');
+        return;
+      }
+      maxes[i.productId] = v;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+--- line 362
+          {
+            'id': oldByProduct[i.productId]?.id ?? const Uuid().v4(),
+            'business_id': biz,
+            'package_id': id,
+            'product_id': i.productId,
+            'product_name': i.name,
+>>             'max_per_head': maxes[i.productId],
+            'is_active': true,
+          },
+      ];
+      if (rows.isNotEmpty) {
+        await client
+            .from('samgyup_package_items')
+            .upsert(rows, onConflict: 'id');
+      }
+      final keep = _items.map((i) => i.productId).toSet();
+      final removed = [
+===== lib\core\models\samgyup.dart : maxPerHead|class PackageItem|class SamgyupPackageItem =====
+===== lib\core\services\samgyup_repository.dart : efill =====
+--- line 173
+    );
+    return rows.map(ClockEvent.fromMap).toList();
+  }
+
+>>   Future<List<Refill>> refills(String sessionId) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'samgyup_refills',
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+      orderBy: 'created_at',
+    );
+    return rows.map(Refill.fromMap).toList();
+  }
+
+  /// Guest package ids that already have an overtime line on the order.
+  Future<Set<String>> overtimeGuestPackageIds(String orderId) async {
+--- line 176
+
+  Future<List<Refill>> refills(String sessionId) async {
+    final d = await _local.db;
+    final rows = await d.query(
+>>       'samgyup_refills',
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+      orderBy: 'created_at',
+    );
+    return rows.map(Refill.fromMap).toList();
+  }
+
+  /// Guest package ids that already have an overtime line on the order.
+  Future<Set<String>> overtimeGuestPackageIds(String orderId) async {
+    final d = await _local.db;
+    final rows = await d.rawQuery(
+      "SELECT DISTINCT guest_package_id AS g FROM order_items "
+--- line 181
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+      orderBy: 'created_at',
+    );
+>>     return rows.map(Refill.fromMap).toList();
+  }
+
+  /// Guest package ids that already have an overtime line on the order.
+  Future<Set<String>> overtimeGuestPackageIds(String orderId) async {
+    final d = await _local.db;
+    final rows = await d.rawQuery(
+      "SELECT DISTINCT guest_package_id AS g FROM order_items "
+      "WHERE order_id = ? AND line_kind = 'overtime' "
+      "AND guest_package_id IS NOT NULL",
+      [orderId],
+    );
+    return rows.map((r) => r['g'] as String).toSet();
+--- line 275
+          );
+        });
+      });
+
+>>   Future<void> addRefill(Refill r) => _local.writeGuarded((d) async {
+    await d.transaction((txn) async {
+      await txn.insert('samgyup_refills', {...r.toMap(), 'synced_at': null});
+      await _local.enqueueTxn(
+        txn,
+        operation: 'samgyup_add_refill',
+        tableName: 'samgyup_refills',
+        recordId: r.id,
+        payload: r.toMap(), // carries order_id (a real column here)
+        idempotencyKey: 'samgyup_refill:${r.id}',
+      );
+    });
+  });
+--- line 277
+      });
+
+  Future<void> addRefill(Refill r) => _local.writeGuarded((d) async {
+    await d.transaction((txn) async {
+>>       await txn.insert('samgyup_refills', {...r.toMap(), 'synced_at': null});
+      await _local.enqueueTxn(
+        txn,
+        operation: 'samgyup_add_refill',
+        tableName: 'samgyup_refills',
+        recordId: r.id,
+        payload: r.toMap(), // carries order_id (a real column here)
+        idempotencyKey: 'samgyup_refill:${r.id}',
+      );
+    });
+  });
+
+  Future<void> addGuestPackage(GuestPackage g, {required String? orderId}) =>
+--- line 280
+    await d.transaction((txn) async {
+      await txn.insert('samgyup_refills', {...r.toMap(), 'synced_at': null});
+      await _local.enqueueTxn(
+        txn,
+>>         operation: 'samgyup_add_refill',
+        tableName: 'samgyup_refills',
+        recordId: r.id,
+        payload: r.toMap(), // carries order_id (a real column here)
+        idempotencyKey: 'samgyup_refill:${r.id}',
+      );
+    });
+  });
+
+  Future<void> addGuestPackage(GuestPackage g, {required String? orderId}) =>
+      _local.writeGuarded((d) async {
+        final now = _nowIso();
+        await d.transaction((txn) async {
+--- line 281
+      await txn.insert('samgyup_refills', {...r.toMap(), 'synced_at': null});
+      await _local.enqueueTxn(
+        txn,
+        operation: 'samgyup_add_refill',
+>>         tableName: 'samgyup_refills',
+        recordId: r.id,
+        payload: r.toMap(), // carries order_id (a real column here)
+        idempotencyKey: 'samgyup_refill:${r.id}',
+      );
+    });
+  });
+
+  Future<void> addGuestPackage(GuestPackage g, {required String? orderId}) =>
+      _local.writeGuarded((d) async {
+        final now = _nowIso();
+        await d.transaction((txn) async {
+          await txn.insert('samgyup_guest_packages', _guestRow(g, now));
+--- line 284
+        operation: 'samgyup_add_refill',
+        tableName: 'samgyup_refills',
+        recordId: r.id,
+        payload: r.toMap(), // carries order_id (a real column here)
+>>         idempotencyKey: 'samgyup_refill:${r.id}',
+      );
+    });
+  });
+
+  Future<void> addGuestPackage(GuestPackage g, {required String? orderId}) =>
+      _local.writeGuarded((d) async {
+        final now = _nowIso();
+        await d.transaction((txn) async {
+          await txn.insert('samgyup_guest_packages', _guestRow(g, now));
+          await _local.enqueueTxn(
+            txn,
+            operation: 'samgyup_assign_guest_package',
+--- line 402
+    required List<Map<String, dynamic>> packageItems,
+    required List<Map<String, dynamic>> sessions,
+    required List<Map<String, dynamic>> guestPackages,
+    required List<Map<String, dynamic>> clockEvents,
+>>     required List<Map<String, dynamic>> refills,
+  }) => _local.writeGuarded((d) async {
+    final protectedRows = await d.rawQuery(
+      "SELECT DISTINCT record_id FROM sync_queue "
+      "WHERE status IN ('pending','failed')",
+    );
+    final protected = protectedRows.map((r) => r['record_id'] as String).toSet();
+    final now = _nowIso();
+    var sessionsChanged = 0;
+    var rows = 0;
+
+    await d.transaction((txn) async {
+      final colCache = <String, Set<String>>{};
+--- line 521
+      for (final e in clockEvents) {
+        if (protected.contains(e['id'])) continue;
+        await put('samgyup_clock_events', e);
+      }
+>>       for (final r in refills) {
+        if (protected.contains(r['id'])) continue;
+        await put('samgyup_refills', r);
+      }
+    });
+    return (sessionsChanged: sessionsChanged, rows: rows);
+  });
+}
+--- line 523
+        await put('samgyup_clock_events', e);
+      }
+      for (final r in refills) {
+        if (protected.contains(r['id'])) continue;
+>>         await put('samgyup_refills', r);
+      }
+    });
+    return (sessionsChanged: sessionsChanged, rows: rows);
+  });
+}

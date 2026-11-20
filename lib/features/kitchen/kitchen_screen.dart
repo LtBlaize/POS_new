@@ -912,6 +912,10 @@ class _KitchenOrderCard extends ConsumerStatefulWidget {
 
 class _KitchenOrderCardState extends ConsumerState<_KitchenOrderCard> {
   String? _busyRound;
+  bool _showServed = false;
+
+  bool _roundDone(List<CartItem> lines) =>
+      lines.isNotEmpty && lines.every((i) => i.kitchenStatus == 'served');
   late Timer _ageTimer;
 
   @override
@@ -957,9 +961,9 @@ class _KitchenOrderCardState extends ConsumerState<_KitchenOrderCard> {
               : 'TABLE …${tableId.substring(tableId.length - 6)}';
     } else {
       base = switch (o.orderType) {
-        OrderType.takeOut => 'TAKEOUT',
+        OrderType.takeOut => 'TAKE OUT',
         OrderType.delivery => 'DELIVERY',
-        OrderType.walkIn => 'WALK-IN',
+        OrderType.walkIn => 'DINE-IN',
       };
     }
     return name != null ? '$base · $name' : base;
@@ -1053,7 +1057,18 @@ class _KitchenOrderCardState extends ConsumerState<_KitchenOrderCard> {
               style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
             )
           else
-            for (final r in keys) _roundSection(r, rounds[r]!, keys.length > 1),
+            for (final r in keys)
+              if (_showServed || !_roundDone(rounds[r]!))
+                _roundSection(r, rounds[r]!, keys.length > 1),
+            if (keys.any((r) => _roundDone(rounds[r]!)))
+              TextButton(
+                onPressed: () => setState(() => _showServed = !_showServed),
+                child: Text(
+                  _showServed
+                      ? 'Hide served'
+                      : 'Show served (${keys.where((r) => _roundDone(rounds[r]!)).length})',
+                ),
+              ),
         ],
       ),
     );

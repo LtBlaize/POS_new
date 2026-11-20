@@ -1,0 +1,231 @@
+﻿===== lib\core\providers\order_provider.dart lines 1095-1115 =====
+1095: 
+1096:   // â”€â”€ Void a single item from an existing order â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+1097: 
+1098:   /// Voids [quantity] units of [productId] from [orderId].
+1099:   ///
+1100:   /// - Removes the order_item row locally and recalculates totals atomically.
+1101:   /// - Reverses inventory for tracked products.
+1102:   /// - If the order has no items left, status becomes [OrderStatus.cancelled].
+1103:   /// - Persists a [VoidRecord] locally and syncs to Supabase when online,
+1104:   ///   or enqueues for later sync when offline.
+1105:   Future<VoidRecord> voidOrderItem({
+1106:     required String orderId,
+1107:     required String productId,
+1108:     required String productName,
+1109:     required double unitPrice,
+1110:     required int quantity,
+1111:     required String reason,
+1112:     required String voidedByStaffId,
+1113:     required String voidedByStaffName,
+1114:     required String businessId,
+1115:     bool trackInventory = false,
+===== lib\core\providers\order_provider.dart lines 1235-1260 =====
+1235:           },
+1236:           onConflict: 'id',
+1237:           ignoreDuplicates: true,
+1238:         );
+1239: 
+1240:         // Fetch remaining items to decide order fate
+1241:         final remaining = await _client
+1242:             .from('order_items')
+1243:             .select('subtotal')
+1244:             .eq('order_id', orderId);
+1245: 
+1246:         if ((remaining as List).isEmpty) {
+1247:           // No items left â€” cancel in Supabase
+1248:           await _client
+1249:               .from('orders')
+1250:               .update({
+1251:                 'status': OrderStatus.cancelled.value,
+1252:                 'updated_at': now.toIso8601String(),
+1253:               })
+1254:               .eq('id', orderId);
+1255:         } else {
+1256:           // Recalculate totals in Supabase
+1257:           final newSubtotal = remaining.fold<double>(
+1258:             0,
+1259:             (s, r) => s + (r['subtotal'] as num).toDouble(),
+1260:           );
+===== lib\core\providers\order_provider.dart lines 1335-1385 =====
+1335:     required String voidedByStaffName,
+1336:     required List<CartItem> items,
+1337:   }) async {
+1338:     _requireAccess();
+1339:     final now = DateTime.now();
+1340: 
+1341:     // A repeat void (double tap) must not reverse stock or write void rows
+1342:     // a second time.
+1343:     final voidInfo = await _local.getOrderAppendInfo(orderId);
+1344:     if (voidInfo != null && voidInfo.paid) {
+1345:       throw Exception('Paid orders cannot be voided.');
+1346:     }
+1347: 
+1348:     // 1. Cancel locally
+1349:     await _local.markOrderStatus(orderId, OrderStatus.cancelled);
+1350: 
+1351:     // 1b. Record void rows locally â€” one row per plain item, or a header
+1352:     // + component rows per promo (_buildVoidRows), so getVoidedItemsForOrder
+1353:     // has something to show and this survives offline regardless of when
+1354:     // (or whether) the Supabase sync below succeeds.
+1355:     final localVoidRows = <Map<String, dynamic>>[];
+1356:     for (final item in items) {
+1357:       for (final row in _buildVoidRows(item)) {
+1358:         final id = const Uuid().v4();
+1359:         localVoidRows.add({
+1360:           'id': id,
+1361:           'order_id': orderId,
+1362:           ...row,
+1363:           'reason': reason,
+1364:           'voided_by_staff_id': voidedByStaffId,
+1365:           'voided_by_staff_name': voidedByStaffName,
+1366:           'voided_at': now.toUtc().toIso8601String(),
+1367:           'synced': 0,
+1368:         });
+1369:       }
+1370:     }
+1371:     await _local.recordVoidedItems(localVoidRows);
+1372: 
+1373:     // 1c. Invalidate item cache for this order.
+1374:     invalidateOrderCache(_ref, orderId);
+1375: 
+1376:     EventBus.instance.emit(AppEvents.orderStatusChanged, {
+1377:       'order_id': orderId,
+1378:       'status': 'cancelled',
+1379:     });
+1380: 
+1381:     // 2. Reverse inventory for all items
+1382:     try {
+1383:       final inventoryService = _ref.read(inventoryServiceProvider);
+1384:       for (final item in items) {
+1385:         if (item.isPromo) {
+===== lib\core\providers\order_provider.dart lines 1420-1440 =====
+1420:         }
+1421:       }
+1422:       _ref.invalidate(productListProvider);
+1423:     } catch (e) {
+1424:       debugPrint('[OrderService] voidOrder inventory reversal error: $e');
+1425:     }
+1426: 
+1427:     // 3. Sync or enqueue
+1428:     if (_isOnline) {
+1429:       try {
+1430:         await _client
+1431:             .from('orders')
+1432:             .update({
+1433:               'status': OrderStatus.cancelled.value,
+1434:               'notes': reason,
+1435:               'updated_at': now.toIso8601String(),
+1436:             })
+1437:             .eq('id', orderId);
+1438: 
+1439:         // Void each item row in Supabase â€” header (promo money) +
+1440:         // component rows for a promo line, same pattern as order_items.
+===== lib\core\services\local_db_service.dart lines 2205-2230 =====
+2205:               LIMIT 1)
+2206:           ''',
+2207:         [orderId, productId, round, quantity, if (variantId != null) variantId],
+2208:       );
+2209: 
+2210:       final remaining = await txn.query(
+2211:         'order_items',
+2212:         where: 'order_id = ?',
+2213:         whereArgs: [orderId],
+2214:       );
+2215: 
+2216:       if (remaining.isEmpty) {
+2217:         await txn.update(
+2218:           'orders',
+2219:           {'status': 'cancelled'},
+2220:           where: 'id = ?',
+2221:           whereArgs: [orderId],
+2222:         );
+2223:       } else {
+2224:         final newSubtotal = remaining.fold<double>(
+2225:           0,
+2226:           (s, r) => s + (r['subtotal'] as num).toDouble(),
+2227:         );
+2228: 
+2229:         final orderRows = await txn.query(
+2230:           'orders',
+===== lib\core\services\sync_queue_service.dart lines 590-610 =====
+590:             'This order was paid on another device before the void synced, '
+591:             'so the void was not applied. Review it and refund if needed.',
+592:           );
+593:         }
+594: 
+595:         final voidedAt = payload['voided_at'] as String;
+596:         final voidedById = payload['voided_by_staff_id'] as String;
+597:         final reason = payload['reason'] as String;
+598: 
+599:         await _client
+600:             .from('orders')
+601:             .update({
+602:               'status': 'cancelled',
+603:               'notes': reason,
+604:               'updated_at': DateTime.now().toIso8601String(),
+605:             })
+606:             .eq('id', payload['order_id'] as String);
+607: 
+608:         // Upsert by id: safe to re-run after a partial failure.
+609:         final items = (payload['items'] as List).cast<Map<String, dynamic>>();
+610:         for (final item in items) {
+===== lib\core\services\sync_queue_service.dart lines 925-950 =====
+925:     }
+926:     debugPrint('[SyncQueue] Guarded update skipped for order $orderId');
+927:   }
+928: 
+929:   Future<void> _recomputeOrderTotals(String orderId) async {
+930:     final remaining =
+931:         await _client
+932:                 .from('order_items')
+933:                 .select('subtotal')
+934:                 .eq('order_id', orderId)
+935:             as List;
+936:     final now = DateTime.now().toIso8601String();
+937:     if (remaining.isEmpty) {
+938:       await _client
+939:           .from('orders')
+940:           .update({'status': 'cancelled', 'updated_at': now})
+941:           .eq('id', orderId);
+942:       return;
+943:     }
+944:     final newSubtotal = remaining.fold<double>(
+945:       0,
+946:       (s, r) => s + (r['subtotal'] as num).toDouble(),
+947:     );
+948:     final o =
+949:         await _client
+950:             .from('orders')
+===== lib\core\services\samgyup_service.dart lines 285-315 =====
+285:       sessionId: sessionId,
+286:       type: ClockEventType.start,
+287:       occurredAt: startedAt,
+288:       staffId: staff.id,
+289:     );
+290: 
+291:     try {
+292:       await _repo.startSession(
+293:         session: session,
+294:         guests: gps,
+295:         startEvent: startEvent,
+296:       );
+297:     } catch (e) {
+298:       // Don't leave a package-only order behind with no session.
+299:       try {
+300:         await _ref
+301:             .read(orderServiceProvider)
+302:             .updateStatus(order.id, OrderStatus.cancelled);
+303:       } catch (_) {}
+304:       rethrow;
+305:     }
+306: 
+307:     _ref.read(tableProvider.notifier).occupyTable(tableName, order.id);
+308:     await _afterWrite(sessionId);
+309:     _audit(
+310:       AuditAction.samgyupSession,
+311:       'Started Samgyup session at Table $tableName '
+312:       '(${gps.fold<int>(0, (s, g) => s + g.headCount)} guests)',
+313:       sessionId,
+314:       {
+315:         'table': tableName,

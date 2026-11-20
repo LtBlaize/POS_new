@@ -6,6 +6,7 @@ import '../../../core/providers/staff_provider.dart';
 import '../../../core/providers/role_permissions_provider.dart';
 import '../../../features/auth/auth_provider.dart';
 import '../../../shared/widgets/app_colors.dart';
+import '../../../core/services/pin_throttle.dart';
 
 class StaffSettingsSection extends ConsumerWidget {
   const StaffSettingsSection({super.key});
@@ -127,13 +128,14 @@ class StaffSettingsSection extends ConsumerWidget {
       builder:
           (ctx) => _StaffDialog(
             isRestaurant: isRestaurant,
-            onSave: (name, role, pin) async {
+                        onSave: (name, role, pin, autoLock) async {
               await ref
                   .read(staffListProvider.notifier)
                   .addStaff(
                     name: name,
                     role: role,
                     pin: pin,
+                    autoLock: autoLock,
                     maxStaffAccounts: maxStaff,
                   );
             },
@@ -153,7 +155,7 @@ class StaffSettingsSection extends ConsumerWidget {
           (ctx) => _StaffDialog(
             existing: staff,
             isRestaurant: isRestaurant,
-            onSave: (name, role, pin) async {
+                        onSave: (name, role, pin, autoLock) async {
               await ref
                   .read(staffListProvider.notifier)
                   .updateStaff(
@@ -161,6 +163,7 @@ class StaffSettingsSection extends ConsumerWidget {
                     name: name,
                     role: role,
                     newPin: pin.isEmpty ? null : pin,
+                    autoLock: autoLock,
                   );
             },
           ),
@@ -552,7 +555,13 @@ class _StaffTile extends StatelessWidget {
 class _StaffDialog extends StatefulWidget {
   final StaffMember? existing;
   final bool isRestaurant;
-  final Future<void> Function(String name, StaffRole role, String pin) onSave;
+  final Future<void> Function(
+    String name,
+    StaffRole role,
+    String pin,
+    bool autoLock,
+  )
+  onSave;
 
   const _StaffDialog({
     this.existing,
@@ -570,6 +579,7 @@ class _StaffDialogState extends State<_StaffDialog> {
   late StaffRole _role;
   bool _saving = false;
   bool _showPin = false;
+  bool _autoLock = true;
 
   @override
   void initState() {
@@ -578,6 +588,7 @@ class _StaffDialogState extends State<_StaffDialog> {
       widget.isRestaurant,
     );
     if (widget.existing != null) {
+      _autoLock = widget.existing!.autoLock;      
       _nameController.text = widget.existing!.name;
       // Clamp to a valid role for this business type
       _role =
@@ -607,7 +618,7 @@ class _StaffDialogState extends State<_StaffDialog> {
 
     setState(() => _saving = true);
     try {
-      await widget.onSave(name, _role, pin);
+      await widget.onSave(name, _role, pin, _autoLock);
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) {
@@ -728,6 +739,22 @@ class _StaffDialogState extends State<_StaffDialog> {
                 ),
               ),
               const SizedBox(height: 24),
+              if (_role != StaffRole.kitchen) ...[
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Auto-lock when idle',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Locks to the PIN screen after 10 minutes without use.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  value: _autoLock,
+                  onChanged: (v) => setState(() => _autoLock = v),
+                ),
+              ],              
 
               Row(
                 children: [
@@ -835,9 +862,21 @@ class OwnerPinSection extends ConsumerWidget {
                 orElse: () => throw Exception('Owner not found'),
               );
 
-              if (!owner.checkPin(currentPin)) {
-                throw Exception('Current PIN is incorrect');
+              final throttle = PinThrottle();
+              final scope = 'staff:${owner.id}';
+              final locked = await throttle.remainingLock(scope);
+              if (locked != null) {
+                throw Exception(PinThrottle.lockMessage(locked));
               }
+              if (!owner.checkPin(currentPin)) {
+                final lock = await throttle.recordFailure(scope);
+                throw Exception(
+                  lock != null
+                      ? PinThrottle.lockMessage(lock)
+                      : 'Current PIN is incorrect',
+                );
+              }
+              await throttle.recordSuccess(scope);
 
               await ref
                   .read(staffListProvider.notifier)

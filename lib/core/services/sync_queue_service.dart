@@ -364,6 +364,12 @@ class SyncQueueService {
         );
 
       case 'process_payment':
+        if (await _alreadyPaidBySamePayment(
+          recordId,
+          paidAt: payload['paid_at'] as String?,
+        )) {
+          break;
+        }
         await _updateOrderExpectingRow(recordId, {
           'payment_method': payload['payment_method'],
           'amount_tendered': payload['amount_tendered'],
@@ -376,6 +382,11 @@ class SyncQueueService {
       case 'process_split_payment':
         final payments =
             (payload['payments'] as List).cast<Map<String, dynamic>>();
+        await _alreadyPaidBySamePayment(
+          recordId,
+          paidAt: payload['paid_at'] as String?,
+          legIds: {for (final p in payments) p['id'] as String},
+        );
         final existingIds = await _client
             .from('order_payments')
             .select('id')
@@ -463,17 +474,13 @@ class SyncQueueService {
         await _local.updateProductImageUrl(productId, url);
 
       case 'insert_kitchen_ticket':
-        // Idempotency: one ticket per (order, round)
-        final ticketRound = (payload['round'] as int?) ?? 1;
-        final existingTicket = await _client
-            .from('kitchen_tickets')
-            .select('id')
-            .eq('order_id', payload['order_id'] as String)
-            .eq('round', ticketRound)
-            .limit(1);
-        if ((existingTicket as List).isEmpty) {
-          await _client.from('kitchen_tickets').insert(payload);
-        }
+        // One ticket per (order, round), enforced by
+        // kitchen_tickets_order_round_uidx. A replay is a no-op.
+        await _client.from('kitchen_tickets').upsert(
+          payload,
+          onConflict: 'order_id,round',
+          ignoreDuplicates: true,
+        );
 
       case 'void_order_item':
         final existingVoid =
@@ -483,6 +490,21 @@ class SyncQueueService {
                 .eq('id', recordId)
                 .maybeSingle();
         if (existingVoid == null) {
+          final voidOrderRow =
+              await _client
+                  .from('orders')
+                  .select('paid_at, status')
+                  .eq('id', payload['order_id'] as String)
+                  .maybeSingle();
+          if (voidOrderRow != null &&
+              (voidOrderRow['paid_at'] != null ||
+                  voidOrderRow['status'] == 'cancelled')) {
+            throw const SyncConflictException(
+              'An item void was queued for an order that was paid or '
+              'cancelled on another device, so it was not applied. Review '
+              'the order.',
+            );
+          }
           final voidPayload =
               Map<String, dynamic>.from(payload)
                 ..remove('track_inventory')
@@ -559,10 +581,16 @@ class SyncQueueService {
         final orderRow =
             await _client
                 .from('orders')
-                .select('status')
+                .select('status, paid_at')
                 .eq('id', payload['order_id'] as String)
                 .maybeSingle();
         if (orderRow == null) break;
+        if (orderRow['paid_at'] != null && orderRow['status'] != 'cancelled') {
+          throw const SyncConflictException(
+            'This order was paid on another device before the void synced, '
+            'so the void was not applied. Review it and refund if needed.',
+          );
+        }
 
         final voidedAt = payload['voided_at'] as String;
         final voidedById = payload['voided_by_staff_id'] as String;
@@ -690,7 +718,57 @@ class SyncQueueService {
   }
 
   // ── Order helpers ───────────────────────────────────────────────────────────
+  /// True when [orderId] was already settled by THIS same payment (an
+  /// idempotent replay). False when it is unpaid and safe to pay now.
+  /// Throws [SyncConflictException] when a different payment already settled
+  /// it, or the order was voided before this payment synced.
+  Future<bool> _alreadyPaidBySamePayment(
+    String orderId, {
+    String? paidAt,
+    Set<String>? legIds,
+  }) async {
+    final cur =
+        await _client
+            .from('orders')
+            .select('paid_at, status')
+            .eq('id', orderId)
+            .maybeSingle();
+    if (cur == null) return false;
 
+    if (cur['paid_at'] == null) {
+      if (cur['status'] == 'cancelled') {
+        throw const SyncConflictException(
+          'This order was voided on another device before this payment '
+          'synced, so the payment was not recorded. Money was taken: '
+          'refund the customer or record it separately.',
+        );
+      }
+      return false;
+    }
+
+    if (paidAt == null) {
+      return true; // older queued entry: keep the previous skip behaviour
+    }
+    if (DateTime.parse(
+      cur['paid_at'] as String,
+    ).isAtSameMomentAs(DateTime.parse(paidAt))) {
+      return true;
+    }
+    if (legIds != null) {
+      final rows = await _client
+          .from('order_payments')
+          .select('id')
+          .eq('order_id', orderId);
+      final have = (rows as List).map((r) => r['id'] as String).toSet();
+      if (have.containsAll(legIds)) return true;
+    }
+
+    throw const SyncConflictException(
+      'This order was already paid on another device before this payment '
+      'synced, so this payment was not recorded. Money may have been taken '
+      'twice: check the drawer and refund the customer if so.',
+    );
+  }
   /// Single implementation used by both the live online path and queue replay.
   /// Idempotent: rows are keyed by client-generated ids, and totals are
   /// recomputed from the rows rather than incremented.
@@ -708,7 +786,25 @@ class SyncQueueService {
       for (final r in rows)
         if (!have.contains(r['id'])) {...r, 'order_id': orderId},
     ];
-    if (fresh.isNotEmpty) await _client.from('order_items').insert(fresh);
+    if (fresh.isNotEmpty) {
+      // Never add lines to an order that was paid or cancelled elsewhere
+      // (e.g. another device paid the tab while this one was offline).
+      final cur = await _client
+          .from('orders')
+          .select('paid_at, status')
+          .eq('id', orderId)
+          .maybeSingle();
+      if (cur != null &&
+          (cur['paid_at'] != null || cur['status'] == 'cancelled')) {
+        throw SyncConflictException(
+          '${fresh.length} item line(s) were added to this order after it '
+          'was already ${cur['paid_at'] != null ? 'paid' : 'cancelled'} on '
+          'another device, so they were not added. Charge them separately '
+          'and check stock.',
+        );
+      }
+      await _client.from('order_items').insert(fresh);
+    }
 
     final all = await _client
         .from('order_items')
@@ -891,12 +987,25 @@ class SyncQueueService {
             .maybeSingle();
     final int serverNumber;
     if (existingOrder == null) {
-      final inserted =
-          await _client
-              .from('orders')
-              .insert(orderPayload)
-              .select('order_number')
-              .single();
+      final Map<String, dynamic> inserted;
+      try {
+        inserted =
+            await _client
+                .from('orders')
+                .insert(orderPayload)
+                .select('order_number')
+                .single();
+      } on PostgrestException catch (e) {
+        if (e.code == '23505' &&
+            e.message.contains('orders_one_open_per_table_uidx')) {
+          throw const SyncConflictException(
+            'This table was opened on another device before this order '
+            'synced. Add these items to the existing tab instead, and check '
+            'any payment taken for this order.',
+          );
+        }
+        rethrow;
+      }
       serverNumber = inserted['order_number'] as int;
     } else {
       serverNumber = existingOrder['order_number'] as int;

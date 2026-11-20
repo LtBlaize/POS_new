@@ -1,5 +1,8 @@
 // lib/core/providers/order_provider.dart
+import '../utils/keyed_lock.dart';
+import '../utils/round_allocator.dart';
 import 'dart:async';
+import '../services/samgyup_service.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -330,6 +333,12 @@ class AlreadyPaidException implements Exception {
       'This order was already paid (possibly on another device).';
 }
 
+class OrderCancelledException implements Exception {
+  @override
+  String toString() =>
+      'This order was voided, so it cannot be paid. Start a new order.';
+}
+
 class AppendResult {
   final int round;
   final bool queued; // true = saved locally, waiting to sync
@@ -597,7 +606,26 @@ class OrderService {
 
   /// Appends [items] as a new round on an existing unpaid order.
   /// Works offline: writes locally, then syncs now or queues for later.
+  static final KeyedLock _appendLock = KeyedLock();
+
   Future<AppendResult> appendItems({
+    required String orderId,
+    required String businessId,
+    required List<CartItem> items,
+    double taxRate = 0.0,
+    bool reopenForKitchen = false,
+  }) => _appendLock.run(
+    orderId,
+    () => _appendItemsUnlocked(
+      orderId: orderId,
+      businessId: businessId,
+      items: items,
+      taxRate: taxRate,
+      reopenForKitchen: reopenForKitchen,
+    ),
+  );
+
+  Future<AppendResult> _appendItemsUnlocked({
     required String orderId,
     required String businessId,
     required List<CartItem> items,
@@ -605,7 +633,8 @@ class OrderService {
     bool reopenForKitchen = false,
   }) async {
     _requireAccess();
-    var paid = false, cancelled = false, maxRound = 1, checked = false;
+    var paid = false, cancelled = false, checked = false;
+    var serverItemMax = 0, serverTicketMax = 0;
 
     final insertPending = await _local.isOrderPendingSync(orderId);
     if (_isOnline && !insertPending) {
@@ -624,7 +653,16 @@ class OrderService {
             .eq('order_id', orderId)
             .order('round', ascending: false)
             .limit(1);
-        if ((r as List).isNotEmpty) maxRound = r.first['round'] as int;
+        if ((r as List).isNotEmpty) serverItemMax = r.first['round'] as int;
+        // A round that already has a kitchen ticket is used, even if every
+        // line in it was voided. Otherwise the number gets reused.
+        final t = await _client
+            .from('kitchen_tickets')
+            .select('round')
+            .eq('order_id', orderId)
+            .order('round', ascending: false)
+            .limit(1);
+        if ((t as List).isNotEmpty) serverTicketMax = t.first['round'] as int;
         checked = true;
       } catch (e) {
         if (!isNetworkError(e)) rethrow;
@@ -637,12 +675,15 @@ class OrderService {
       paid = info.paid;
       cancelled = info.cancelled;
     }
-    // Local may hold rounds the server hasn't received yet.
-    if (info != null && info.maxRound > maxRound) maxRound = info.maxRound;
+
     if (paid) throw Exception('This order is already paid.');
     if (cancelled) throw Exception('This order was cancelled.');
 
-    final round = maxRound + 1;
+    final round = nextRound(
+      serverItemMax: serverItemMax,
+      serverTicketMax: serverTicketMax,
+      localMax: info?.maxRound ?? 0,
+    );
     final addSubtotal = items.fold<double>(0, (s, i) => s + i.total);
     final addTax = addSubtotal * taxRate;
 
@@ -816,6 +857,19 @@ class OrderService {
     });
   }
 
+    Future<Exception> _whyNotPayable(String orderId) async {
+    final cur =
+        await _client
+            .from('orders')
+            .select('status, paid_at')
+            .eq('id', orderId)
+            .maybeSingle();
+    if (cur != null && cur['paid_at'] == null && cur['status'] == 'cancelled') {
+      return OrderCancelledException();
+    }
+    return AlreadyPaidException();
+  }
+
   // ── Process payment ─────────────────────────────────────────────────────────
 
   Future<void> processPayment({
@@ -861,8 +915,9 @@ class OrderService {
             })
             .eq('id', orderId)
             .isFilter('paid_at', null) // only if nobody paid it first
+            .neq('status', 'cancelled') // and it wasn't voided meanwhile
             .select('id');
-        if ((updated as List).isEmpty) throw AlreadyPaidException();
+        if ((updated as List).isEmpty) throw await _whyNotPayable(orderId);
 
         await _local.updateOrderPayment(
           orderId: orderId,
@@ -873,7 +928,7 @@ class OrderService {
         );
         return;
       } catch (e) {
-        if (e is AlreadyPaidException) rethrow;
+        if (e is AlreadyPaidException || e is OrderCancelledException) rethrow;
         debugPrint('[OrderService] processPayment online failed, queuing: $e');
       }
     }
@@ -955,14 +1010,7 @@ class OrderService {
 
     final rows = orderPayments.map((p) => p.toMap()).toList();
 
-    // Local write first — same pattern as processPayment.
-    await _local.insertOrderPayments(
-      rows,
-      orderId: orderId,
-      primaryMethod: primary.method,
-      amountTendered: cashTendered,
-      changeAmount: changeAmount,
-    );
+
 
     final insertPending = await _local.isOrderPendingSync(orderId);
     if (_isOnline && !insertPending) {
@@ -979,18 +1027,33 @@ class OrderService {
             })
             .eq('id', orderId)
             .isFilter('paid_at', null)
+            .neq('status', 'cancelled')
             .select('id');
-        if ((paidRows as List).isEmpty) throw AlreadyPaidException();
+        if ((paidRows as List).isEmpty) throw await _whyNotPayable(orderId);
         await _client.from('order_payments').upsert(rows, onConflict: 'id');
+        await _local.insertOrderPayments(
+          rows,
+          orderId: orderId,
+          primaryMethod: primary.method,
+          amountTendered: cashTendered,
+          changeAmount: changeAmount,
+        );
         return orderPayments;
       } catch (e) {
-        if (e is AlreadyPaidException) rethrow;
+        if (e is AlreadyPaidException || e is OrderCancelledException) rethrow;
         debugPrint(
           '[OrderService] processSplitPayment online failed, queuing: $e',
         );
       }
     }
 
+    await _local.insertOrderPayments(
+      rows,
+      orderId: orderId,
+      primaryMethod: primary.method,
+      amountTendered: cashTendered,
+      changeAmount: changeAmount,
+    );
     await _syncQueue.enqueue(
       operation: 'process_split_payment',
       tableName: 'order_payments',
@@ -1059,6 +1122,10 @@ class OrderService {
     final voidId = const Uuid().v4();
     final subtotal = unitPrice * quantity;
     final now = DateTime.now();
+        final payInfo = await _local.getOrderAppendInfo(orderId);
+    if (payInfo != null && payInfo.paid) {
+      throw Exception('Paid orders cannot be voided.');
+    }
 
     // 1. Persist locally — atomic transaction: insert void, delete item,
     //    recalculate order totals (or cancel if last item).
@@ -1079,6 +1146,12 @@ class OrderService {
 
     // 1b. Invalidate item cache so the stream re-fetches this order's items.
     invalidateOrderCache(_ref, orderId);
+
+    // 1c. Samgyup: if voiding the last item cancelled the order, cancel its
+    // session too. No-op for orders without a session (retail / standard).
+    try {
+      await _ref.read(samgyupServiceProvider).cancelIfOrderCancelled(orderId);
+    } catch (_) {}
 
     // 2. Reverse inventory if the product tracks stock.
     if (trackInventory) {
@@ -1272,6 +1345,13 @@ class OrderService {
     _requireAccess();
     final now = DateTime.now();
 
+    // A repeat void (double tap) must not reverse stock or write void rows
+    // a second time.
+    final voidInfo = await _local.getOrderAppendInfo(orderId);
+    if (voidInfo != null && voidInfo.paid) {
+      throw Exception('Paid orders cannot be voided.');
+    }
+
     // 1. Cancel locally
     await _local.markOrderStatus(orderId, OrderStatus.cancelled);
 
@@ -1299,6 +1379,14 @@ class OrderService {
 
     // 1c. Invalidate item cache for this order.
     invalidateOrderCache(_ref, orderId);
+
+    // 1d. Samgyup: a voided order must not leave its session running.
+    // No-op for orders without a session (retail / standard restaurant).
+    try {
+      await _ref.read(samgyupServiceProvider).cancelForVoidedOrder(orderId);
+    } catch (e) {
+      debugPrint('[OrderService] samgyup session cancel skipped: $e');
+    }
 
     EventBus.instance.emit(AppEvents.orderStatusChanged, {
       'order_id': orderId,
@@ -1649,7 +1737,7 @@ class OrderService {
           'guest_package_id': i == 0 ? item.guestPackageId : null,
           if (i == 0 && item.isServiceLine) 'product_id': null,
           'discount_amount': i == 0 ? item.discountAmount : 0,
-          'discount_type': i == 0 ? item.discountType.name : 'fixed',
+          'discount_type': i == 0 ? item.discountType.wire : 'fixed',
         },
     ];
   }

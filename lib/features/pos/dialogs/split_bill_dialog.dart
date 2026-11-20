@@ -13,17 +13,17 @@ import 'checkout_dialog.dart';
 // ── Providers ─────────────────────────────────────────────────────────────────
 
 final _splitsProvider =
-    StateNotifierProvider.autoDispose<_SplitsNotifier, List<List<CartItem>>>((
+    StateNotifierProvider.autoDispose<SplitsNotifier, List<List<CartItem>>>((
       ref,
     ) {
       final items = ref.read(cartProvider);
-      return _SplitsNotifier(items);
+      return SplitsNotifier(items);
     });
 
-class _SplitsNotifier extends StateNotifier<List<List<CartItem>>> {
+class SplitsNotifier extends StateNotifier<List<List<CartItem>>> {
   final List<CartItem> _allItems;
 
-  _SplitsNotifier(this._allItems) : super([List.from(_allItems), <CartItem>[]]);
+  SplitsNotifier(this._allItems) : super([List.from(_allItems), <CartItem>[]]);
 
   void setSplitCount(int count) {
     final current = state.length;
@@ -460,7 +460,7 @@ class _SplitTabs extends StatelessWidget {
   final int currentSplit;
   final List<List<CartItem>> splits;
   final List<Order?> completedOrders;
-  final _SplitsNotifier notifier;
+  final SplitsNotifier notifier;
   final ValueChanged<int> onSelect;
 
   const _SplitTabs({

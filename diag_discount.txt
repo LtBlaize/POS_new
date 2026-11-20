@@ -1,0 +1,261 @@
+﻿=== 1. DiscountType enum + extensions ===
+\lib\core\models\cart_item.dart:6
+enum DiscountType { percentage, fixed }
+
+class CartItem {
+  final Product product;
+  final ProductVariant? selectedVariant;
+  int quantity;
+  double discountAmount;
+  DiscountType discountType;
+  final double costAtSale;
+
+=== 2. Each .name hit with 8 lines of context before it ===
+--- \lib\core\models\cart_item.dart:165
+    promoId: promoId,
+    round: r,
+    kitchenStatus: kitchenStatus,
+    lineKind: lineKind,
+    guestPackageId: guestPackageId,
+  );
+
+  static DiscountType discountTypeFromString(String? s) => DiscountType.values
+>>       .firstWhere((e) => e.name == s, orElse: () => DiscountType.fixed);
+
+--- \lib\core\models\cart_item.dart:259
+    'product_business_id': product.businessId,
+    'product_name': product.name,
+    'product_price': product.price,
+    'product_category': product.category,
+    'product_track_inventory': product.trackInventory,
+    'product_send_to_kitchen': product.sendToKitchen,
+    'quantity': quantity,
+    'discount_amount': discountAmount,
+>>     'discount_type': discountType.name,
+    'variant_id': selectedVariant?.id,
+--- \lib\core\models\cart_item.dart:299
+        category: m['product_category'] as String? ?? '',
+        trackInventory: m['product_track_inventory'] as bool? ?? false,
+        sendToKitchen: m['product_send_to_kitchen'] as bool? ?? false,
+      ),
+      selectedVariant: selectedVariant,
+      quantity: m['quantity'] as int,
+      discountAmount: (m['discount_amount'] as num?)?.toDouble() ?? 0,
+      discountType: DiscountType.values.firstWhere(
+>>         (e) => e.name == m['discount_type'],
+        orElse: () => DiscountType.fixed,
+--- \lib\core\models\parked_order.dart:42
+  }
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'business_id': businessId,
+    'label': label,
+    'items': jsonEncode(items.map((i) => _itemToMap(i)).toList()),
+    'order_discount_amount': orderDiscountAmount,
+>>     'order_discount_type': orderDiscountType.name,
+    'tip_amount': tipAmount,
+--- \lib\core\models\parked_order.dart:58
+    label: map['label'] as String,
+    items:
+        (jsonDecode(map['items'] as String) as List)
+            .map((e) => _itemFromMap(e as Map<String, dynamic>))
+            .toList(),
+    orderDiscountAmount:
+        (map['order_discount_amount'] as num?)?.toDouble() ?? 0,
+    orderDiscountType: DiscountType.values.firstWhere(
+>>       (e) => e.name == map['order_discount_type'],
+      orElse: () => DiscountType.fixed,
+--- \lib\core\models\parked_order.dart:76
+    'product_name': item.product.name,
+    'product_price': item.product.price,
+    'product_category': item.product.category,
+    'product_track_inventory': item.product.trackInventory,
+    'product_send_to_kitchen': item.product.sendToKitchen,
+    'product_is_custom': item.product.isCustom,
+    'quantity': item.quantity,
+    'discount_amount': item.discountAmount,
+>>     'discount_type': item.discountType.name,
+  };
+--- \lib\core\models\parked_order.dart:92
+      price: (m['product_price'] as num).toDouble(),
+      category: m['product_category'] as String? ?? '',
+      trackInventory: m['product_track_inventory'] as bool? ?? false,
+      sendToKitchen: m['product_send_to_kitchen'] as bool? ?? false,
+    ),
+    quantity: m['quantity'] as int,
+    discountAmount: (m['discount_amount'] as num?)?.toDouble() ?? 0,
+    discountType: DiscountType.values.firstWhere(
+>>       (e) => e.name == m['discount_type'],
+      orElse: () => DiscountType.fixed,
+--- \lib\core\providers\cart_provider.dart:64
+              .cast<Map<String, dynamic>>()
+              .map(CartItem.fromParkedMap)
+              .toList();
+      if (items.isEmpty) return;
+
+      orderDiscountAmount =
+          (map['order_discount_amount'] as num?)?.toDouble() ?? 0;
+      orderDiscountType = DiscountType.values.firstWhere(
+>>         (e) => e.name == map['order_discount_type'],
+        orElse: () => DiscountType.fixed,
+--- \lib\core\providers\cart_provider.dart:98
+        final prefs = await SharedPreferences.getInstance();
+        if (state.isEmpty) {
+          await prefs.remove(_draftKey);
+          return;
+        }
+        final map = {
+          'items': state.map((i) => i.toParkedMap()).toList(),
+          'order_discount_amount': orderDiscountAmount,
+>>           'order_discount_type': orderDiscountType.name,
+          'order_type': orderType.name,
+--- \lib\core\providers\order_provider.dart:1725
+        {
+          ...rows[i],
+          'round': round,
+          'kitchen_status': item.hasKitchenWork ? 'pending' : 'served',
+          'line_kind': i == 0 ? item.lineKind : 'item',
+          'guest_package_id': i == 0 ? item.guestPackageId : null,
+          if (i == 0 && item.isServiceLine) 'product_id': null,
+          'discount_amount': i == 0 ? item.discountAmount : 0,
+>>           'discount_type': i == 0 ? item.discountType.name : 'fixed',
+        },
+--- \lib\core\services\escpos_receipts.dart:135
+        _line(
+          g,
+          '${item.quantity}x ${item.product.name}',
+          _money(item.discountAmount > 0 ? item.rawTotal : item.total),
+          bold: item.isPromo,
+        ),
+      );
+      if (item.discountAmount > 0 && !item.isPromo) {
+>>         final pct = item.discountType.name == 'percentage'
+            ? ' ${item.discountAmount.toStringAsFixed(0)}%'
+--- \lib\core\services\local_db_service.dart:1588
+          'quantity': item.quantity,
+          'subtotal': item.total,
+          'notes': item.notes,
+          'variant_id': item.selectedVariant?.id,
+          'send_to_kitchen': item.product.sendToKitchen ? 1 : 0,
+          'round': item.round,
+          'kitchen_status': _ks(item),
+          'discount_amount': item.discountAmount,
+>>           'discount_type': item.discountType.name,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+--- \lib\core\services\local_db_service.dart:1611
+        'notes': item.notes,
+        'variant_id': null,
+        'promo_id': item.promoId,
+        'promo_group_id': groupId,
+        'send_to_kitchen': 1,
+        'round': item.round,
+        'kitchen_status': _ks(item),
+        'discount_amount': item.discountAmount,
+>>         'discount_type': item.discountType.name,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+--- \lib\features\pos\dialogs\splits_notifier.dart:127
+    }
+    return [for (final c in cents) c / 100];
+  }
+
+  // -- helpers ------------------------------------------------------------
+
+  // DiscountType is an enum whose names match the DB values
+  // ('fixed' / 'percentage'); comparing by name avoids importing it here.
+>>   static bool _isFixed(CartItem c) => c.discountType.name == 'fixed';
+
+--- \lib\features\pos\widgets\receipt\restaurant_receipt_view.dart:77
+      ),
+      if (item.discountAmount > 0)
+        Padding(
+          padding: const EdgeInsets.only(left: 34, bottom: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+>>                   item.discountType.name == 'percentage'
+                      ? 'Discount ${item.discountAmount.toStringAsFixed(0)}%'
+--- \lib\features\pos\widgets\receipt\retail_receipt_view.dart:55
+      ),
+      if (item.discountAmount > 0)
+        Padding(
+          padding: const EdgeInsets.only(left: 24, bottom: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+>>                   item.discountType.name == 'percentage'
+                      ? 'Discount ${item.discountAmount.toStringAsFixed(0)}%'
+
+=== 3. 'No open order found' source ===
+--- \lib\features\tables\floor_plan_view.dart:311
+
+  Future<void> _startAddToTab(TableEntry table) async {
+    if (ref.read(cartProvider).isNotEmpty) {
+      _toast('Send or hold the current cart first.');
+      return;
+    }
+    final row = await _findOpenOrder(table);
+    if (!mounted) return;
+    if (row == null) {
+      _toast(
+>>         'No open order found for Table ${table.name} (needs a connection).',
+      );
+      return;
+    }
+    ref.read(openTabProvider.notifier).state = OpenTab(
+      orderId: row['id'] as String,
+      orderNumber: row['order_number'] as int,
+--- \lib\features\tables\floor_plan_view.dart:336
+
+  Future<void> _startPay(TableEntry table) async {
+    if (ref.read(cartProvider).isNotEmpty) {
+      _toast('Send or hold the current cart first.');
+      return;
+    }
+    final row = await _findOpenOrder(table);
+    if (!mounted) return;
+    if (row == null) {
+      _toast(
+>>         'No open order found for Table ${table.name} (needs a connection).',
+      );
+      return;
+    }
+    final orderId = row['id'] as String;
+    try {
+      // Prefer the stream's copy: promo lines are already grouped there.
+
+=== 4. Orders screen + void dialog: discount usage ===
+\lib\features\orders\orders_screen.dart:1388: if (order.discountAmount > 0)
+\lib\features\orders\orders_screen.dart:1390: 'Discount',
+\lib\features\orders\orders_screen.dart:1391: '−₱${order.discountAmount.toStringAsFixed(2)}',
+\lib\features\orders\orders_screen.dart:1659: orderDiscountAmount: order.discountAmount,
+\lib\features\orders\orders_screen.dart:1660: orderDiscountType: DiscountType.fixed,
+
+=== 5. Uncommitted diff stats ===
+ analyze.txt                                        | Bin 21814 -> 1056 bytes
+ lib/core/models/staff.dart                         |   8 +-
+ lib/core/providers/lan_orders_notifier.dart        |   1 -
+ lib/core/providers/order_provider.dart             | 107 ++++++++++++---
+ lib/core/providers/staff_provider.dart             |   9 +-
+ lib/core/services/checkout_service.dart            |  58 +++++---
+ lib/core/services/local_db_service.dart            |  26 +++-
+ lib/core/services/samgyup_service.dart             |  30 +++--
+ lib/core/services/sync_queue_service.dart          | 147 +++++++++++++++++---
+ lib/features/auth/manager_override_dialog.dart     |  21 ++-
+ lib/features/auth/pin_lock_overlay.dart            |  41 +++++-
+ lib/features/auth/register_screen.dart             |   7 +-
+ lib/features/orders/orders_screen.dart             |  16 ++-
+ lib/features/orders/widgets/void_item_dialog.dart  |  24 +++-
+ lib/features/pos/dialogs/checkout_dialog.dart      |   1 +
+ lib/features/pos/dialogs/split_bill_dialog.dart    |  10 +-
+ lib/features/pos/widgets/cart_panel.dart           |  26 +++-
+ lib/features/samgyup/samgyup_home.dart             | 149 +++++++++------------
+ lib/features/settings/settings_screen.dart         |   8 ++
+ .../settings/widgets/staff_settings_section.dart   |  49 ++++++-
+ .../settings/widgets/table_settings_section.dart   |  11 ++
+ lib/features/tables/floor_plan_view.dart           |  52 +++++--
+ test/core/services/samgyup_migration_test.dart     |   6 +-
+ test/widget_test.dart                              |  30 -----
+ 24 files changed, 603 insertions(+), 234 deletions(-)

@@ -119,6 +119,8 @@ class SettingsScreen extends ConsumerWidget {
                 _SectionCard(child: const TableSettingsSection()),
               ],
 
+
+
               // ── Printer — all POS roles ───────────────────────────────
               const SizedBox(height: 16),
               _SectionCard(child: const PrinterSettingsSection()),

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/services/pin_throttle.dart';
 
 import '../../core/models/staff.dart';
 import '../../core/providers/staff_provider.dart';
@@ -80,7 +81,8 @@ class _PinLockOverlayState extends ConsumerState<PinLockOverlay> {
 
   void _resetTimer() {
     if (ref.read(appLockedProvider)) return;
-    if (ref.read(activeStaffProvider)?.role == StaffRole.kitchen) {
+    final active = ref.read(activeStaffProvider);
+    if (active?.role == StaffRole.kitchen || active?.autoLock == false) {
       _inactivityTimer?.cancel();
       return;
     }
@@ -272,7 +274,22 @@ class _PinScreenState extends ConsumerState<_PinScreen> {
   Future<void> _verify() async {
     final staff = widget.selectedStaff;
     if (staff == null) return;
+    final throttle = PinThrottle();
+    final scope = 'staff:${staff.id}';
+    final locked = await throttle.remainingLock(scope);
+    if (!mounted) return;
+    if (locked != null) {
+      HapticFeedback.heavyImpact();
+      setState(() {
+        _error = true;
+        _pin = '';
+      });
+      _showLockNotice(PinThrottle.lockMessage(locked));
+      return;
+    }
     if (staff.checkPin(_pin)) {
+      await throttle.recordSuccess(scope);
+      if (!mounted) return;
       HapticFeedback.lightImpact();
       ref.read(activeStaffProvider.notifier).login(staff);
       if (ref.read(isOnlineProvider)) {
@@ -285,19 +302,39 @@ class _PinScreenState extends ConsumerState<_PinScreen> {
             description: '${staff.name} logged in (${staff.role.label})',
             metadata: {'role': staff.role.value},
           );
-      // Silently upgrade legacy unsalted PIN to PBKDF2 on first login
+      // Silently upgrade legacy unsalted PIN to the salted HMAC hash on first login.
       if (staff.needsPinUpgrade) {
         _upgradePinHash(staff, _pin);
       }
       ref.invalidate(currentShiftProvider);
       widget.onUnlocked();
     } else {
+      final lock = await throttle.recordFailure(scope);
+      if (!mounted) return;
       HapticFeedback.heavyImpact();
       setState(() {
         _error = true;
         _pin = '';
       });
+      if (lock != null) _showLockNotice(PinThrottle.lockMessage(lock));
     }
+  }
+
+  void _showLockNotice(String message) {
+    showDialog(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            title: const Text('PIN locked'),
+            content: Text(message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+    );
   }
 
   void _unlockWithoutPin(StaffMember staff) {

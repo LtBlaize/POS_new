@@ -74,7 +74,7 @@ List<Widget> _receiptItemRows(dynamic item) {
             children: [
               Expanded(
                 child: Text(
-                  item.discountType.name == 'percentage'
+                  item.discountType.wire == 'percentage'
                       ? 'Discount ${item.discountAmount.toStringAsFixed(0)}%'
                       : 'Discount',
                   style: const TextStyle(
@@ -420,7 +420,7 @@ class RestaurantReceiptView extends StatelessWidget {
                 padding: const EdgeInsets.all(20),
                 child: Column(
                   children: [
-                    if (order.items.isNotEmpty) ...[
+                    if (order.items.any((i) => i.lineKind != 'refill')) ...[
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
@@ -431,6 +431,7 @@ class RestaurantReceiptView extends StatelessWidget {
                         child: Column(
                           children:
                               order.items
+                                  .where((i) => i.lineKind != 'refill')
                                   .expand((item) => _receiptItemRows(item))
                                   .toList(),
                         ),

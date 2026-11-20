@@ -1,0 +1,120 @@
+﻿===== lib\features\pos\dialogs\checkout_dialog.dart lines 2005-2060 =====
+2005:   const _OrderTypeSelector({required this.isBusy});
+2006: 
+2007:   @override
+2008:   Widget build(BuildContext context, WidgetRef ref) {
+2009:     ref.watch(cartProvider);
+2010:     final current = ref.watch(cartProvider.notifier).orderType;
+2011: 
+2012:     return Column(
+2013:       crossAxisAlignment: CrossAxisAlignment.start,
+2014:       children: [
+2015:         const CheckoutSectionLabel('Order Type'),
+2016:         const SizedBox(height: 8),
+2017:         Row(
+2018:           children: [
+2019:             _OrderTypeChip(
+2020:               label: 'Dine-in',
+2021:               icon: Icons.storefront_outlined,
+2022:               selected: current == OrderType.walkIn,
+2023:               disabled: isBusy,
+2024:               onTap:
+2025:                   () => ref
+2026:                       .read(cartProvider.notifier)
+2027:                       .setOrderType(OrderType.walkIn),
+2028:             ),
+2029:             const SizedBox(width: 8),
+2030:             _OrderTypeChip(
+2031:               label: 'Take out',
+2032:               icon: Icons.takeout_dining_outlined,
+2033:               selected: current == OrderType.takeOut,
+2034:               disabled: isBusy,
+2035:               onTap:
+2036:                   () => ref
+2037:                       .read(cartProvider.notifier)
+2038:                       .setOrderType(OrderType.takeOut),
+2039:             ),
+2040:             const SizedBox(width: 8),
+2041:             _OrderTypeChip(
+2042:               label: 'Delivery',
+2043:               icon: Icons.delivery_dining_outlined,
+2044:               selected: current == OrderType.delivery,
+2045:               disabled: isBusy,
+2046:               onTap:
+2047:                   () => ref
+2048:                       .read(cartProvider.notifier)
+2049:                       .setOrderType(OrderType.delivery),
+2050:             ),
+2051:           ],
+2052:         ),
+2053:       ],
+2054:     );
+2055:   }
+2056: }
+2057: 
+2058: class _OrderTypeChip extends StatelessWidget {
+2059:   final String label;
+2060:   final IconData icon;
+===== lib\features\orders\orders_screen.dart lines 800-822 =====
+800:       ),
+801:     );
+802:   }
+803: 
+804:   String _whereLabel(WidgetRef ref, Order o) {
+805:     if (o.tableId != null) {
+806:       final n = ref.read(tableProvider).tableNameForUuid(o.tableId!);
+807:       return n != null ? 'Table $n' : 'Table';
+808:     }
+809:     return switch (o.orderType) {
+810:       OrderType.takeOut => 'Take out',
+811:       OrderType.delivery => 'Delivery',
+812:       OrderType.walkIn => 'Dine-in',
+813:     };
+814:   }
+815: 
+816:   String _formatTime(DateTime dt) {
+817:     final h =
+818:         dt.hour == 0
+819:             ? 12
+820:             : dt.hour > 12
+821:             ? dt.hour - 12
+822:             : dt.hour;
+===== isRestaurant definitions =====
+\lib\core\models\business.dart:25: bool get isRestaurant =>
+\lib\core\models\profile.dart:84: bool get isRestaurant => business?.businessType.isRestaurant ?? false;
+\lib\core\models\staff.dart:54: static List<StaffRole> forBusinessType(bool isRestaurant) {
+\lib\core\providers\role_permissions_provider.dart:40: List<String> tabsForBusinessType(bool isRestaurant) =>
+\lib\core\providers\role_permissions_provider.dart:100: final isRestaurant = businessType?.isRestaurant ?? false;
+\lib\core\providers\role_permissions_provider.dart:114: final isRestaurant = businessType?.isRestaurant ?? false;
+\lib\core\services\checkout_service.dart:72: required bool isRestaurant,
+\lib\core\services\feature_manager.dart:230: bool get isRestaurantMode =>
+\lib\features\auth\plan_picker_screen.dart:28: _isRestaurant = ref.read(pendingBusinessTypeProvider) == 'restaurant';
+\lib\features\pos\dialogs\checkout_dialog.dart:37: required bool isRestaurant,
+\lib\features\pos\dialogs\checkout_dialog.dart:176: bool get _isRestaurant =>
+\lib\features\pos\dialogs\checkout_dialog.dart:519: final bool isRestaurant;
+\lib\features\pos\dialogs\checkout_dialog.dart:1283: final bool isRestaurant;
+\lib\features\pos\dialogs\checkout_dialog.dart:1474: final bool isRestaurant;
+\lib\features\pos\widgets\checkout\action_buttons.dart:32: final bool isRestaurant;
+\lib\features\reports\reports_screen.dart:51: final isRestaurant =
+\lib\features\reports\reports_screen.dart:245: final bool isRestaurant;
+\lib\features\reports\reports_screen.dart:320: bool isRestaurant,
+\lib\features\reports\reports_screen.dart:368: bool isRestaurant,
+\lib\features\reports\reports_screen.dart:652: final bool isRestaurant;
+\lib\features\reports\widgets\daily_tab.dart:14: final bool isRestaurant;
+\lib\features\reports\widgets\daily_tab.dart:1178: final bool isRestaurant;
+\lib\features\settings\settings_screen.dart:96: final isRestaurant = business.businessType.isRestaurant;
+\lib\features\settings\widgets\general_settings_section.dart:50: final isRestaurant = widget.business.businessType.isRestaurant;
+\lib\features\settings\widgets\staff_settings_section.dart:18: final isRestaurant = businessType?.isRestaurant ?? false;
+\lib\features\settings\widgets\staff_settings_section.dart:107: bool isRestaurant,
+\lib\features\settings\widgets\staff_settings_section.dart:150: bool isRestaurant,
+\lib\features\settings\widgets\staff_settings_section.dart:204: final bool isRestaurant;
+\lib\features\settings\widgets\staff_settings_section.dart:557: final bool isRestaurant;
+===== callers of the label function in orders_screen =====
+--- line 812
+    return switch (o.orderType) {
+      OrderType.takeOut => 'Take out',
+      OrderType.delivery => 'Delivery',
+>>       OrderType.walkIn => 'Dine-in',
+    };
+  }
+

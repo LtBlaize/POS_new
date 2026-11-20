@@ -1,0 +1,389 @@
+﻿===== lib\core\providers\order_provider.dart lines 1115-1235 =====
+1115:     required String businessId,
+1116:     bool trackInventory = false,
+1117:     int currentStock = 0,
+1118:     String? variantId,
+1119:     int round = 1,
+1120:   }) async {
+1121:     _requireAccess();
+1122:     final voidId = const Uuid().v4();
+1123:     final subtotal = unitPrice * quantity;
+1124:     final now = DateTime.now();
+1125:         final payInfo = await _local.getOrderAppendInfo(orderId);
+1126:     if (payInfo != null && payInfo.paid) {
+1127:       throw Exception('Paid orders cannot be voided.');
+1128:     }
+1129: 
+1130:     // 1. Persist locally â€” atomic transaction: insert void, delete item,
+1131:     //    recalculate order totals (or cancel if last item).
+1132:     await _local.voidOrderItem(
+1133:       voidId: voidId,
+1134:       variantId: variantId,
+1135:       round: round,
+1136:       orderId: orderId,
+1137:       productId: productId,
+1138:       productName: productName,
+1139:       unitPrice: unitPrice,
+1140:       quantity: quantity,
+1141:       subtotal: subtotal,
+1142:       reason: reason,
+1143:       voidedByStaffId: voidedByStaffId,
+1144:       voidedByStaffName: voidedByStaffName,
+1145:     );
+1146: 
+1147:     // 1b. Invalidate item cache so the stream re-fetches this order's items.
+1148:     invalidateOrderCache(_ref, orderId);
+1149: 
+1150:     // 2. Reverse inventory if the product tracks stock.
+1151:     if (trackInventory) {
+1152:       try {
+1153:         final inventoryService = _ref.read(inventoryServiceProvider);
+1154:         // variantId is non-null when the voided item was a variant sale.
+1155:         // Re-read stock so a stale snapshot can't overwrite newer sales.
+1156:         if (variantId != null) {
+1157:           final fv =
+1158:               (await _local.getVariantsForProduct(
+1159:                 productId,
+1160:               )).where((v) => v.id == variantId).firstOrNull;
+1161:           currentStock = fv?.stockQuantity ?? currentStock;
+1162:         } else {
+1163:           final fp =
+1164:               (await _local.getProducts(
+1165:                 businessId,
+1166:               )).where((p) => p.id == productId).firstOrNull;
+1167:           currentStock = fp?.stockQuantity ?? currentStock;
+1168:         }
+1169:         if (variantId != null) {
+1170:           await inventoryService.adjustVariantStock(
+1171:             businessId: businessId,
+1172:             productId: productId,
+1173:             variantId: variantId,
+1174:             quantityChange: quantity,
+1175:             quantityBefore: currentStock,
+1176:             action: 'void',
+1177:           );
+1178:         } else {
+1179:           await inventoryService.adjustStock(
+1180:             businessId: businessId,
+1181:             productId: productId,
+1182:             quantityChange: quantity,
+1183:             quantityBefore: currentStock,
+1184:             action: 'void',
+1185:           );
+1186:         }
+1187:         _ref.invalidate(productListProvider);
+1188:       } catch (e) {
+1189:         debugPrint('[OrderService] Inventory reversal error (non-fatal): $e');
+1190:       }
+1191:     }
+1192: 
+1193:     final voidRecord = VoidRecord(
+1194:       id: voidId,
+1195:       orderId: orderId,
+1196:       productId: productId,
+1197:       productName: productName,
+1198:       unitPrice: unitPrice,
+1199:       quantity: quantity,
+1200:       subtotal: subtotal,
+1201:       reason: reason,
+1202:       voidedByStaffId: voidedByStaffId,
+1203:       voidedByStaffName: voidedByStaffName,
+1204:       voidedAt: now,
+1205:     );
+1206: 
+1207:     // 3. Sync to Supabase when online.
+1208:     if (_isOnline) {
+1209:       try {
+1210:         // Remove the exact line first (round + quantity disambiguate repeats).
+1211:         var find = _client
+1212:             .from('order_items')
+1213:             .select('id')
+1214:             .eq('order_id', orderId)
+1215:             .eq('product_id', productId)
+1216:             .eq('round', round)
+1217:             .eq('quantity', quantity);
+1218:         find = find.isFilter('promo_group_id', null);
+1219:         find =
+1220:             variantId != null
+1221:                 ? find.eq('variant_id', variantId)
+1222:                 : find.isFilter('variant_id', null);
+1223:         final target = await find.limit(1).maybeSingle();
+1224:         if (target != null) {
+1225:           await _client
+1226:               .from('order_items')
+1227:               .delete()
+1228:               .eq('id', target['id'] as String);
+1229:         }
+1230: 
+1231:         // Then record the void (idempotent).
+1232:         await _client.from('void_order_items').upsert(
+1233:           {
+1234:             ...voidRecord.toMap(),
+1235:             if (variantId != null) 'variant_id': variantId,
+===== lib\features\tables\floor_plan_view.dart lines 225-380 =====
+225:                   title: const Text('Add items to tab'),
+226:                   onTap: () => Navigator.pop(ctx, 'add'),
+227:                 ),
+228:                 ListTile(
+229:                   leading: const Icon(Icons.payments_outlined),
+230:                   title: const Text('Pay'),
+231:                   onTap: () => Navigator.pop(ctx, 'pay'),
+232:                 ),
+233:                 ListTile(
+234:                   leading: const Icon(Icons.event_available_outlined),
+235:                   title: const Text('Free table'),
+236:                   onTap: () => Navigator.pop(ctx, 'free'),
+237:                 ),
+238:               ],
+239:             ),
+240:           ),
+241:     );
+242:     if (!mounted || action == null) return;
+243:     switch (action) {
+244:       case 'add':
+245:         await _startAddToTab(table);
+246:       case 'pay':
+247:         await _startPay(table);
+248:       case 'free':
+249:         _confirmFree(context, table.name);
+250:     }
+251:   }
+252: 
+253:   void _toast(String msg) {
+254:     if (!mounted) return;
+255:     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+256:   }
+257: 
+258:   /// Latest unpaid, non-cancelled order for this table (online lookup).
+259:   /// Latest unpaid, non-cancelled order for this table. Online lookup first,
+260:   /// local cache when offline or on a network failure.
+261:   Future<Map<String, dynamic>?> _findOpenOrder(TableEntry table) async {
+262:     final uuid = table.uuid;
+263:     if (uuid == null) return null;
+264:     if (ref.read(isOnlineProvider)) {
+265:       try {
+266:         return await ref
+267:             .read(supabaseClientProvider)
+268:             .from('orders')
+269:             .select('id, order_number, total_amount')
+270:             .eq('table_id', uuid)
+271:             .isFilter('paid_at', null)
+272:             .neq('status', 'cancelled')
+273:             .order('created_at', ascending: false)
+274:             .limit(1)
+275:             .maybeSingle();
+276:       } catch (_) {
+277:         /* fall through to local */
+278:       }
+279:     }
+280:     final businessId = ref.read(activeBusinessIdProvider);
+281:     if (businessId == null) return null;
+282:     final local = await ref.read(localDbServiceProvider).getOrders(businessId);
+283:     final open =
+284:         local
+285:             .where(
+286:               (o) =>
+287:                   o.tableId == uuid &&
+288:                   o.paidAt == null &&
+289:                   o.status != OrderStatus.cancelled,
+290:             )
+291:             .toList()
+292:           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+293:     if (open.isEmpty) return null;
+294:     final o = open.first;
+295:     return {
+296:       'id': o.id,
+297:       'order_number': o.orderNumber,
+298:       'total_amount': o.totalAmount,
+299:     };
+300:   }
+301: 
+302:   Future<void> _startAddToTab(TableEntry table) async {
+303:     if (ref.read(cartProvider).isNotEmpty) {
+304:       _toast('Send or hold the current cart first.');
+305:       return;
+306:     }
+307:     final row = await _findOpenOrder(table);
+308:     if (!mounted) return;
+309:     if (row == null) {
+310:       _toast(
+311:         'No open order found for Table ${table.name} (needs a connection).',
+312:       );
+313:       return;
+314:     }
+315:     ref.read(openTabProvider.notifier).state = OpenTab(
+316:       orderId: row['id'] as String,
+317:       orderNumber: row['order_number'] as int,
+318:       tableName: table.name,
+319:       existingTotal: (row['total_amount'] as num).toDouble(),
+320:     );
+321:     if (ref.read(tableProvider).selectedTableName != table.name) {
+322:       ref.read(tableProvider.notifier).selectTable(table.name);
+323:     }
+324:     widget.onSelectTable?.call(table.name); // closes sheet / collapses panel
+325:   }
+326: 
+327:   Future<void> _startPay(TableEntry table) async {
+328:     if (ref.read(cartProvider).isNotEmpty) {
+329:       _toast('Send or hold the current cart first.');
+330:       return;
+331:     }
+332:     final row = await _findOpenOrder(table);
+333:     if (!mounted) return;
+334:     if (row == null) {
+335:       _toast(
+336:         'No open order found for Table ${table.name} (needs a connection).',
+337:       );
+338:       return;
+339:     }
+340:     final orderId = row['id'] as String;
+341:     try {
+342:       // Prefer the stream's copy: promo lines are already grouped there.
+343:       Order? order =
+344:           ref
+345:               .read(ordersStreamProvider)
+346:               .asData
+347:               ?.value
+348:               .where((o) => o.id == orderId)
+349:               .firstOrNull;
+350:       if (order == null || order.items.isEmpty) {
+351:         order = await ref
+352:             .read(orderServiceProvider)
+353:             .fetchOrderWithItems(orderId);
+354:       }
+355:       final cart = ref.read(cartProvider.notifier);
+356:       cart.clear();
+357:       cart.loadItems(
+358:         order.items,
+359:         orderDiscountAmount: order.discountAmount,
+360:         orderDiscountType: DiscountType.fixed,
+361:         tipAmount: order.tipAmount,
+362:       );
+363:       if (ref.read(tableProvider).selectedTableName != table.name) {
+364:         ref.read(tableProvider.notifier).selectTable(table.name);
+365:       }
+366:       if (!mounted) return;
+367:       final paid = await showDialog<Order>(
+368:         context: context,
+369:         barrierDismissible: false,
+370:         builder:
+371:             (_) => CheckoutDialog(
+372:               featureManager: ref.read(featureManagerProvider),
+373:               existingOrderId: orderId,
+374:               existingOrder: order, // enables "Print Bill"
+375:             ),
+376:       );
+377:       // Cancelled: don't leave the tab's items sitting in the cart.
+378:       if (paid == null && mounted) ref.read(cartProvider.notifier).clear();
+379:     } catch (e) {
+380:       _toast('Could not open payment: $e');
+===== lib\features\samgyup\samgyup_home.dart lines 1-400 =====
+1: // lib/features/samgyup/samgyup_home.dart
+2: //
+3: // Samgyup landing screen: floor plan of tables, plus a Quick sale toggle for
+4: // walk-in items. Tapping a free table starts a session; tapping a busy table
+5: // opens its live session sheet.
+6: 
+7: import 'package:flutter/material.dart';
+8: import 'package:flutter_riverpod/flutter_riverpod.dart';
+9: 
+10: import '../../core/services/samgyup_repository.dart';
+11: import '../../core/services/samgyup_sync_service.dart';
+12: import '../tables/floor_plan_view.dart';
+13: import '../tables/table_provider.dart';
+14: import 'table_session_sheet.dart';
+15: import 'table_timer_widgets.dart';
+16: 
+17: class SamgyupHome extends ConsumerStatefulWidget {
+18:   final Widget quickSale;
+19:   const SamgyupHome({super.key, required this.quickSale});
+20: 
+21:   @override
+22:   ConsumerState<SamgyupHome> createState() => _SamgyupHomeState();
+23: }
+24: 
+25: class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
+26:   bool _quick = false;
+27: 
+28:   /// Called by the floor plan for every table tap. The return value tells the
+29:   /// floor plan what to do next: 'pay' / 'add' run its existing flows,
+30:   /// 'default' falls back to its standard behaviour, null does nothing.
+31:   Future<String?> _onTableTap(TableEntry table) async {
+32:     final id = table.uuid;
+33:     if (id == null) return 'default';
+34: 
+35:     final open = await ref
+36:         .read(samgyupRepositoryProvider)
+37:         .openSessionForTable(id);
+38:     if (!mounted) return null;
+39: 
+40:     if (open != null) {
+41:       return showTableSessionSheet(
+42:         context,
+43:         session: open,
+44:         tableName: table.name,
+45:       );
+46:     }
+47: 
+48:     // Busy with a normal (non-Samgyup) tab: keep the standard behaviour.
+49:     if (table.status == TableStatus.occupied) return 'default';
+50: 
+51:     final started = await showStartSessionSheet(context, table.name);
+52:     if (!mounted || started == null) return null;
+53:     return showTableSessionSheet(
+54:       context,
+55:       session: started,
+56:       tableName: table.name,
+57:     );
+58:   }
+59: 
+60:   @override
+61:   Widget build(BuildContext context) {
+62:     ref.watch(samgyupSyncProvider); // starts pull + realtime
+63:     return Column(
+64:       children: [
+65:         Padding(
+66:           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+67:           child: Row(
+68:             children: [
+69:               Text(
+70:                 _quick ? 'Quick sale' : 'Tables',
+71:                 style: const TextStyle(
+72:                   fontSize: 18,
+73:                   fontWeight: FontWeight.w800,
+74:                 ),
+75:               ),
+76:               const Spacer(),
+77:               OutlinedButton.icon(
+78:                 onPressed: () => setState(() => _quick = !_quick),
+79:                 icon: Icon(
+80:                   _quick ? Icons.table_restaurant : Icons.shopping_bag_outlined,
+81:                   size: 16,
+82:                 ),
+83:                 label: Text(_quick ? 'Back to tables' : 'Quick sale'),
+84:               ),
+85:             ],
+86:           ),
+87:         ),
+88:         if (!_quick) const SamgyupAlertStrip(),
+89:         Expanded(
+90:           child:
+91:               _quick
+92:                   ? widget.quickSale
+93:                   : FloorPlanView(
+94:                     onTableTap: _onTableTap,
+95:                     // Live countdown on busy tiles instead of "Busy".
+96:                     statusBuilder:
+97:                         (t) =>
+98:                             t.status == TableStatus.occupied && t.uuid != null
+99:                                 ? TableTimerPill(tableId: t.uuid!)
+100:                                 : null,
+101:                     // Fired after "Add items" sets the open tab: jump to the
+102:                     // item screen so the cashier can add to that bill.
+103:                     onSelectTable: (_) => setState(() => _quick = true),
+104:                   ),
+105:         ),
+106:       ],
+107:     );
+108:   }
+109: }

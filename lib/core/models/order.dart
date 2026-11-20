@@ -10,11 +10,11 @@ enum PaymentMethod { cash, card, gcash, maya, credit }
 extension OrderTypeX on OrderType {
   String get value => switch (this) {
     OrderType.walkIn => 'walk_in',
-    OrderType.takeOut => 'take_out',
+    OrderType.takeOut => 'takeout',
     OrderType.delivery => 'delivery',
   };
   static OrderType fromString(String v) => switch (v) {
-    'take_out' => OrderType.takeOut,
+    'takeout' || 'take_out' => OrderType.takeOut,
     'delivery' => OrderType.delivery,
     _ => OrderType.walkIn,
   };

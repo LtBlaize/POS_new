@@ -1,5 +1,7 @@
 // lib/features/inventory/inventory_screen.dart
+import '../auth/auth_provider.dart';
 import 'package:flutter/material.dart';
+import '../settings/widgets/samgyup_package_settings_section.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'inventory_service.dart';
 import 'inventory_import_service.dart';
@@ -91,6 +93,22 @@ class _PromosTab extends StatelessWidget {
               border: Border.all(color: AppColors.divider),
             ),
             child: const PromoSettingsSection(),
+          ),
+          Consumer(
+            builder: (context, ref, _) {
+              final samgyup = ref.watch(featureManagerProvider).isSamgyupMode;
+              if (!samgyup) return const SizedBox.shrink();
+              return Container(
+                margin: const EdgeInsets.only(top: 16),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.divider),
+                ),
+                child: const SamgyupPackageSettingsSection(),
+              );
+            },
           ),
         ],
       ),

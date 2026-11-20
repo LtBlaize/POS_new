@@ -122,7 +122,7 @@ class EscPosReceipts {
       );
     }
 
-    for (final item in order.items) {
+    for (final item in order.items.where((i) => i.lineKind != 'refill')) {
       b.addAll(
         _line(
           g,
@@ -132,7 +132,7 @@ class EscPosReceipts {
         ),
       );
       if (item.discountAmount > 0 && !item.isPromo) {
-        final pct = item.discountType.name == 'percentage'
+        final pct = item.discountType.wire == 'percentage'
             ? ' ${item.discountAmount.toStringAsFixed(0)}%'
             : '';
         b.addAll(_line(g, '  Disc$pct', '-${_money(item.discountValue)}'));

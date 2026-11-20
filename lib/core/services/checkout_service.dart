@@ -61,6 +61,7 @@ class CheckoutService {
             .select('id')
             .eq('business_id', businessId)
             .eq('table_number', tableNumber.toString())
+            .eq('is_active', true)
             .maybeSingle();
     return row?['id'] as String?;
   }
@@ -213,30 +214,45 @@ class CheckoutService {
       }
 
       final orderType = _ref.read(cartProvider.notifier).orderType;
-      order = await service.placeOrder(
-        businessId: businessId,
-        items: items,
-        tableId: tableUuid,
-        notes: notes,
-        cashierId: cashierId,
-        shiftId: shiftId,
-        taxRate: taxRate,
-        discountAmount: discountAmount,
-        tipAmount: tipAmount,
-        orderType: orderType,
-        customerName: customerName,
-      );
+      try {
+        order = await service.placeOrder(
+          businessId: businessId,
+          items: items,
+          tableId: tableUuid,
+          notes: notes,
+          cashierId: cashierId,
+          shiftId: shiftId,
+          taxRate: taxRate,
+          discountAmount: discountAmount,
+          tipAmount: tipAmount,
+          orderType: orderType,
+          customerName: customerName,
+        );
+      } catch (e) {
+        if (e.toString().contains('orders_one_open_per_table_uidx')) {
+          return CheckoutResult.error(
+            'Table ${selectedTableName ?? ''} was just opened on another '
+            'device. Open its tab from the floor plan to add items.',
+          );
+        }
+        rethrow;
+      }
       final kitchenItems = items.where((i) => i.hasKitchenWork).toList();
 
       if (hasKitchen && kitchenItems.isNotEmpty) {
         if (_isOnline) {
           try {
             final client = _ref.read(supabaseClientProvider);
-            await client.from('kitchen_tickets').insert({
-              'order_id': order.id,
-              'business_id': businessId,
-              'status': 'queued',
-            });
+            await client.from('kitchen_tickets').upsert(
+              {
+                'order_id': order.id,
+                'business_id': businessId,
+                'status': 'queued',
+                'round': 1,
+              },
+              onConflict: 'order_id,round',
+              ignoreDuplicates: true,
+            );
           } catch (e) {
             debugPrint('[Checkout] Kitchen ticket online failed, queuing: $e');
             await _ref
@@ -454,7 +470,11 @@ class CheckoutService {
         await _ref
             .read(supabaseClientProvider)
             .from('kitchen_tickets')
-            .insert(payload);
+            .upsert(
+              payload,
+              onConflict: 'order_id,round',
+              ignoreDuplicates: true,
+            );
         return;
       } catch (e) {
         debugPrint('[Checkout] Round ticket online failed, queuing: $e');

@@ -39,7 +39,7 @@ class ParkedOrder {
     'label': label,
     'items': jsonEncode(items.map((i) => _itemToMap(i)).toList()),
     'order_discount_amount': orderDiscountAmount,
-    'order_discount_type': orderDiscountType.name,
+    'order_discount_type': orderDiscountType.wire,
     'tip_amount': tipAmount,
     'parked_at': parkedAt.toIso8601String(),
   };
@@ -73,7 +73,7 @@ class ParkedOrder {
     'product_is_custom': item.product.isCustom,
     'quantity': item.quantity,
     'discount_amount': item.discountAmount,
-    'discount_type': item.discountType.name,
+    'discount_type': item.discountType.wire,
   };
 
   static CartItem _itemFromMap(Map<String, dynamic> m) => CartItem(

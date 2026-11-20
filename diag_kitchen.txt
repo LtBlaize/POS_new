@@ -1,0 +1,288 @@
+﻿===== lib\core\services\samgyup_service.dart lines 500-600 =====
+500:       used: used,
+501:     );
+502:   }
+503: 
+504:   Future<RefillResult> refill({
+505:     required String sessionId,
+506:     required Product product,
+507:     ProductVariant? variant,
+508:     int quantity = 1,
+509:   }) => _serial(
+510:     sessionId,
+511:     () => _refill(
+512:       sessionId: sessionId,
+513:       product: product,
+514:       variant: variant,
+515:       quantity: quantity,
+516:     ),
+517:   );
+518: 
+519:   Future<RefillResult> _refill({
+520:     required String sessionId,
+521:     required Product product,
+522:     ProductVariant? variant,
+523:     int quantity = 1,
+524:   }) async {
+525:     if (quantity <= 0) throw const SamgyupException('Quantity must be 1 or more.');
+526:     final session = await _openSession(sessionId);
+527:     final orderId = _orderIdOf(session);
+528:     final staff = _staff();
+529:     final clock = computeClock(await _repo.clockEvents(sessionId), _now());
+530:     if (clock.startedAt == null || clock.stopped) {
+531:       throw const SamgyupException(
+532:         'The timer has ended. Add this as an Ã  la carte item instead.',
+533:       );
+534:     }
+535: 
+536:     final a = await allowance(sessionId, product.id);
+537:     if (!a.included) {
+538:       throw SamgyupException(
+539:         '${product.name} is not part of these guests\' packages. '
+540:         'Add it as an Ã  la carte item.',
+541:       );
+542:     }
+543:     final left = a.remaining;
+544:     if (left != null && quantity > left) {
+545:       throw SamgyupException(
+546:         left == 0
+547:             ? '${product.name} limit reached for this table.'
+548:             : 'Only $left more ${product.name} allowed for this table.',
+549:       );
+550:     }
+551: 
+552:     final res = await _ref
+553:         .read(checkoutServiceProvider)
+554:         .addToTab(
+555:           orderId: orderId,
+556:           hasKitchen: _hasKitchen,
+557:           items: [
+558:             CartItem.refill(product: product, variant: variant, quantity: quantity),
+559:           ],
+560:           clearCart: false,
+561:         );
+562:     if (res.status == CheckoutStatus.error) {
+563:       throw SamgyupException(res.errorMessage ?? 'Could not send the refill.');
+564:     }
+565: 
+566:     try {
+567:       await _repo.addRefill(
+568:         Refill(
+569:           id: const Uuid().v4(),
+570:           businessId: session.businessId,
+571:           sessionId: sessionId,
+572:           orderId: orderId,
+573:           productId: product.id,
+574:           variantId: variant?.id,
+575:           productName: product.name,
+576:           quantity: quantity,
+577:           staffId: staff.id,
+578:           createdAt: _now(),
+579:         ),
+580:       );
+581:     } catch (e) {
+582:       debugPrint('[Samgyup] refill row failed after bill line landed: $e');
+583:       throw const SamgyupException(
+584:         'The refill was sent, but it could not be counted against the limit. '
+585:         'Tell a manager.',
+586:       );
+587:     }
+588:     await _afterWrite(sessionId);
+589:     _audit(
+590:       AuditAction.samgyupRefill,
+591:       'Refill $quantityÃ— ${product.name}',
+592:       sessionId,
+593:       {'product_id': product.id, 'quantity': quantity},
+594:     );
+595:     return RefillResult(round: res.round ?? 0, pendingSync: res.pendingSync);
+596:   }
+597: 
+598:   // â”€â”€ Stop and bill â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+599: 
+600:   List<_OvertimeDue> _overtimeDue(
+===== lib\core\services\checkout_service.dart lines 413-523 =====
+413:   Future<CheckoutResult> addToTab({
+414:     required String orderId,
+415:     required bool hasKitchen,
+416:     required List<CartItem> items,
+417:     bool clearCart = true,
+418:   }) async {
+419:     final businessId = _ref.read(activeBusinessIdProvider);
+420:     if (businessId == null) {
+421:       return CheckoutResult.error('No business profile found.');
+422:     }
+423:     if (items.isEmpty) return CheckoutResult.error('Cart is empty.');
+424:     final blocked = _subscriptionBlock();
+425:     if (blocked != null) return blocked;
+426:     try {
+427:       final stockErr = await _validateCartStock(businessId, items);
+428:       if (stockErr != null) return CheckoutResult.error(stockErr);
+429: 
+430:       final taxRate = _ref.read(businessConfigProvider)?.taxRate ?? 0.0;
+431:       final sendToKitchen = hasKitchen && items.any((i) => i.hasKitchenWork);
+432: 
+433:       final res = await _ref
+434:           .read(orderServiceProvider)
+435:           .appendItems(
+436:             orderId: orderId,
+437:             businessId: businessId,
+438:             items: items,
+439:             taxRate: taxRate,
+440:             reopenForKitchen: sendToKitchen,
+441:           );
+442: 
+443:       if (sendToKitchen) {
+444:         await _createKitchenTicket(orderId, businessId, res.round);
+445:       }
+446: 
+447:       if (clearCart) _ref.read(cartProvider.notifier).clear();
+448:       return CheckoutResult.addedToTab(
+449:         round: res.round,
+450:         pendingSync: res.queued,
+451:       );
+452:     } catch (e) {
+453:       return CheckoutResult.error('Could not add items: $e');
+454:     }
+455:   }
+456: 
+457:   Future<void> _createKitchenTicket(
+458:     String orderId,
+459:     String businessId,
+460:     int round,
+461:   ) async {
+462:     final payload = {
+463:       'order_id': orderId,
+464:       'business_id': businessId,
+465:       'status': 'queued',
+466:       'round': round,
+467:     };
+468:     if (_isOnline) {
+469:       try {
+470:         await _ref
+471:             .read(supabaseClientProvider)
+472:             .from('kitchen_tickets')
+473:             .upsert(
+474:               payload,
+475:               onConflict: 'order_id,round',
+476:               ignoreDuplicates: true,
+477:             );
+478:         return;
+479:       } catch (e) {
+480:         debugPrint('[Checkout] Round ticket online failed, queuing: $e');
+481:       }
+482:     }
+483:     await _ref
+484:         .read(syncQueueServiceProvider)
+485:         .enqueue(
+486:           operation: 'insert_kitchen_ticket',
+487:           tableName: 'kitchen_tickets',
+488:           recordId: orderId,
+489:           payload: payload,
+490:         );
+491:   }
+492: 
+493:   /// Sums what the whole cart needs per product/variant (plain lines AND
+494:   /// promo/recipe components), then compares once against stock.
+495:   Future<String?> _validateCartStock(
+496:     String businessId,
+497:     List<CartItem> items,
+498:   ) async {
+499:     final need = <String, _StockNeed>{};
+500:     void add(String pid, String? vid, int qty, String name, bool tracked) {
+501:       if (!tracked || qty <= 0) return;
+502:       final k = '$pid|${vid ?? ''}';
+503:       final e = need[k];
+504:       if (e == null) {
+505:         need[k] = _StockNeed(pid, vid, qty, name);
+506:       } else {
+507:         e.qty += qty;
+508:       }
+509:     }
+510: 
+511:     for (final item in items) {
+512:       if (item.isPromo) {
+513:         for (final c in item.promoComponents!) {
+514:           add(
+515:             c.productId,
+516:             c.variantId,
+517:             c.quantity * item.quantity,
+518:             '${c.productName}${c.variantName != null ? ' (${c.variantName})' : ''}',
+519:             c.trackInventory,
+520:           );
+521:         }
+522:       } else {
+523:         if (item.product.isCustom) continue;
+kitchen_screen.dart total lines: 1345
+===== lib\features\kitchen\kitchen_screen.dart : ^class |^final .*Provider|ROUND|Round |round|served|Served =====
+37: final _kitchenOrdersFromDbProvider =
+42: typedef RoundAdvance =
+43: Future<void> Function(String orderId, int round, String next);
+55: /// Lines the kitchen has crossed out (done). Key = orderId|round|line index.
+56: final _crossedLinesProvider = StateProvider<Set<String>>((ref) => {});
+58: class _KitchenDbNotifier extends AsyncNotifier<List<Order>> {
+122: Future<void> advanceRound(String orderId, int round, String next) async {
+128: (i.round == round && i.kitchenStatus != 'served')
+143: .setRoundStatus(orderId: orderId, round: round, status: next);
+145: debugPrint('[Kitchen] Round status error: $e');
+176: round: map['round'] as int? ?? 1,
+201: round: map['round'] as int? ?? 1,
+252: class PosKitchenAlertListener extends ConsumerWidget {
+284: class KitchenScreen extends ConsumerStatefulWidget {
+291: class _KitchenScreenState extends ConsumerState<KitchenScreen>
+376: (orderId, round, next) => ref
+378: .advanceRound(orderId, round, next),
+385: class _DbKitchenView extends ConsumerWidget {
+435: (orderId, round, next) => ref
+437: .advanceRound(orderId, round, next),
+445: class _KitchenBody extends StatelessWidget {
+449: final RoundAdvance onAdvanceStatus;
+474: backgroundColor: AppColors.surface,
+578: class _TerminalLimitView extends StatelessWidget {
+585: backgroundColor: AppColors.surface,
+595: Icons.devices_other_rounded,
+635: class _ConnectionBanner extends StatelessWidget {
+686: class _DbModeIndicator extends StatelessWidget {
+716: class _LanIndicator extends StatelessWidget {
+758: class _EmptyKitchen extends StatelessWidget {
+796: class _KitchenColumn extends StatelessWidget {
+800: final RoundAdvance onAdvanceStatus;
+899: class _KitchenOrderCard extends ConsumerStatefulWidget {
+901: final RoundAdvance onAdvanceStatus;
+913: class _KitchenOrderCardState extends ConsumerState<_KitchenOrderCard> {
+914: String? _busyRound;
+931: Future<void> _advance(int round, String next) async {
+932: setState(() => _busyRound = '$round');
+934: await widget.onAdvanceStatus(widget.order.id, round, next);
+938: SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+942: if (mounted) setState(() => _busyRound = null);
+979: final rounds = <int, List<CartItem>>{};
+981: rounds.putIfAbsent(i.round, () => []).add(i);
+983: final keys = rounds.keys.toList()..sort();
+1056: for (final r in keys) _roundSection(r, rounds[r]!, keys.length > 1),
+1062: Widget _roundSection(int round, List<CartItem> lines, bool showHeader) {
+1064: final served = status == 'served';
+1068: 'ready' => ('Mark Served', AppColors.success, 'served'),
+1075: _ => 'SERVED',
+1082: color: served ? Colors.transparent : color.withValues(alpha: 0.06),
+1085: color: served ? AppColors.divider : color.withValues(alpha: 0.35),
+1097: 'ROUND $round',
+1101: color: served ? AppColors.textSecondary : color,
+1111: served
+1119: ..._linesFor(round, lines, served),
+1120: if (!served) ...[
+1126: _busyRound == '$round'
+1135: onPressed: () => _advance(round, next),
+1137: backgroundColor: color,
+1138: foregroundColor: Colors.white,
+1139: shape: RoundedRectangleBorder(
+1165: List<Widget> _linesFor(int round, List<CartItem> items, bool served) {
+1181: '${widget.order.id}|$round|${item.promoId ?? item.product.name}|$sig|${c.productId}|${c.variantId ?? ''}',
+1189: served: served,
+1197: '${widget.order.id}|$round|${item.product.id}|${item.selectedVariant?.id ?? ''}|${item.notes ?? ''}',
+1203: served: served,
+1218: bool served = false,
+1221: final done = served || crossed;
+1227: onTap: served ? null : () => _toggleLine(lineKey),
+1240: alpha: served ? 0.04 : 0.1,
+1257: color: served ? grey : AppColors.primary,
+1307: class _KitchenStat extends StatelessWidget {

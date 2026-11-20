@@ -54,7 +54,7 @@ final localDbServiceProvider = Provider<LocalDbService>((ref) {
   return LocalDbService();
 });
 
-const _kDbVersion = 25;
+const _kDbVersion = 26;
 const _kDbName = 'pos_offline.db';
 
 // ── Service ───────────────────────────────────────────────────────────────────
@@ -430,6 +430,7 @@ class LocalDbService {
         pin_hash TEXT NOT NULL,
         pin_salt TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
+        auto_lock INTEGER NOT NULL DEFAULT 1,
         synced_at TEXT NOT NULL
       )
     ''');
@@ -1074,6 +1075,26 @@ class LocalDbService {
       // a throw rolls the upgrade back and opening the DB fails loudly.
       await migrateSamgyupToV25(db);
     }
+    if (oldVersion < 26) {
+      final hasStaff =
+          (await db.rawQuery(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type='table' AND name='staff_members'",
+          )).isNotEmpty;
+      if (hasStaff) {
+        final cols =
+            (await db.rawQuery('PRAGMA table_info(staff_members)'))
+                .map((r) => r['name'] as String)
+                .toSet();
+        if (!cols.contains('auto_lock')) {
+          await db.execute(
+            'ALTER TABLE staff_members '
+            'ADD COLUMN auto_lock INTEGER NOT NULL DEFAULT 1',
+          );
+          debugPrint('[LocalDb] v26: auto_lock added to staff_members');
+        }
+      }
+    }
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -1564,7 +1585,7 @@ class LocalDbService {
           'round': item.round,
           'kitchen_status': _ks(item),
           'discount_amount': item.discountAmount,
-          'discount_type': item.discountType.name,
+          'discount_type': item.discountType.wire,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
         continue;
       }
@@ -1587,7 +1608,7 @@ class LocalDbService {
         'round': item.round,
         'kitchen_status': _ks(item),
         'discount_amount': item.discountAmount,
-        'discount_type': item.discountType.name,
+        'discount_type': item.discountType.wire,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
       for (int j = 0; j < item.promoComponents!.length; j++) {
         final c = item.promoComponents![j];
@@ -2338,6 +2359,7 @@ class LocalDbService {
         'pin_hash': m.pinHash,
         'pin_salt': m.pinSalt,
         'is_active': m.isActive ? 1 : 0,
+'auto_lock': m.autoLock ? 1 : 0,
         'synced_at': now,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
@@ -2368,6 +2390,7 @@ class LocalDbService {
               'pin_hash': m.pinHash,
               'pin_salt': m.pinSalt,
               'is_active': m.isActive ? 1 : 0,
+'auto_lock': m.autoLock ? 1 : 0,
               'synced_at': now,
             }, conflictAlgorithm: ConflictAlgorithm.replace);
           }
@@ -2405,6 +2428,7 @@ class LocalDbService {
             pinHash: r['pin_hash'] as String,
             pinSalt: r['pin_salt'] as String?,
             isActive: (r['is_active'] as int) == 1,
+            autoLock: (r['auto_lock'] as int? ?? 1) == 1,
           ),
         )
         .toList();

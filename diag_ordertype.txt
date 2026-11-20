@@ -1,0 +1,37 @@
+﻿=== Labels ===
+\lib\features\auth\business_type_screen.dart:37: description: 'Barcode scanning, inventory tracking, walk-in sales.',
+\lib\features\kitchen\kitchen_screen.dart:962: OrderType.walkIn => 'WALK-IN',
+\lib\features\orders\orders_screen.dart:812: OrderType.walkIn => 'Walk-in',
+\lib\features\pos\dialogs\checkout_dialog.dart:1458: 'No table selected — will be recorded as walk-in',
+\lib\features\pos\dialogs\checkout_dialog.dart:2020: label: 'Walk-in',
+\lib\features\pos\dialogs\checkout_dialog.dart:2031: label: 'Takeaway',
+\lib\features\reports\report_excel_service.dart:362: : 'Walk-in';
+\lib\features\samgyup\samgyup_home.dart:4: // walk-in items. Tapping a free table starts a session; tapping a busy table
+\lib\features\tables\open_tab_provider.dart:8: /// Null for a ticket with no table (walk-in / takeout).
+\lib\features\tables\open_tab_provider.dart:27: : 'Walk-in ticket');
+
+=== OrderType enum ===
+\lib\core\models\order.dart:4
+enum OrderType { walkIn, takeOut, delivery }
+
+enum OrderStatus { pending, preparing, ready, completed, cancelled }
+
+enum PaymentMethod { cash, card, gcash, maya, credit }
+
+extension OrderTypeX on OrderType {
+  String get value => switch (this) {
+    OrderType.walkIn => 'walk_in',
+    OrderType.takeOut => 'take_out',
+    OrderType.delivery => 'delivery',
+  };
+  static OrderType fromString(String v) => switch (v) {
+    'take_out' => OrderType.takeOut,
+    'delivery' => OrderType.delivery,
+
+=== takeaway / delivery handling ===
+\lib\core\models\order.dart:14: OrderType.delivery => 'delivery',
+\lib\core\models\order.dart:18: 'delivery' => OrderType.delivery,
+\lib\features\kitchen\kitchen_screen.dart:961: OrderType.delivery => 'DELIVERY',
+\lib\features\orders\orders_screen.dart:811: OrderType.delivery => 'Delivery',
+\lib\features\pos\dialogs\checkout_dialog.dart:2044: selected: current == OrderType.delivery,
+\lib\features\pos\dialogs\checkout_dialog.dart:2049: .setOrderType(OrderType.delivery),

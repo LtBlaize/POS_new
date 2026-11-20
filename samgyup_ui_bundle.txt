@@ -1,0 +1,3812 @@
+﻿
+
+
+===== lib/core/models/samgyup.dart =====
+
+// lib/core/models/samgyup.dart
+//
+// Samgyup models. Column names match the Supabase v2 tables and the local
+// SQLite v25 tables 1:1, so toMap() is a sync payload as-is. Money is int
+// centavos everywhere in this file; convert at the order_items boundary only.
+
+enum SamgyupSessionStatus { open, closed, cancelled }
+
+enum GuestType { adult, child, senior }
+
+enum ClockEventType { start, pause, resume, extend, stop }
+
+T _enumByName<T extends Enum>(List<T> values, Object? name, T fallback) {
+  for (final v in values) {
+    if (v.name == name) return v;
+  }
+  return fallback;
+}
+
+bool _bool(Object? v, {bool fallback = false}) =>
+    v == null ? fallback : (v is bool ? v : v == 1);
+
+DateTime _utc(Object? v) => DateTime.parse(v as String).toUtc();
+DateTime? _utcOrNull(Object? v) => v == null ? null : _utc(v);
+
+int pesosToCents(double pesos) => (pesos * 100).round();
+double centsToPesos(int cents) => cents / 100;
+
+/// SQLite has no bool: convert bools to 0/1 before a local insert.
+Map<String, dynamic> toLocalRow(Map<String, dynamic> m) => {
+  for (final e in m.entries) e.key: e.value is bool ? (e.value ? 1 : 0) : e.value,
+};
+
+class SamgyupPackage {
+  final String id;
+  final String businessId;
+  final String name;
+  final String? description;
+  final int priceAdultCents;
+  final int? priceChildCents;
+  final int? priceSeniorCents;
+  final int timeLimitMinutes;
+  final int graceMinutes;
+  final int overtimeFeeCents;
+  final int overtimeBlockMinutes;
+  final int sortOrder;
+  final bool isActive;
+  final int version;
+
+  const SamgyupPackage({
+    required this.id,
+    required this.businessId,
+    required this.name,
+    this.description,
+    required this.priceAdultCents,
+    this.priceChildCents,
+    this.priceSeniorCents,
+    this.timeLimitMinutes = 90,
+    this.graceMinutes = 0,
+    this.overtimeFeeCents = 0,
+    this.overtimeBlockMinutes = 30,
+    this.sortOrder = 0,
+    this.isActive = true,
+    this.version = 1,
+  });
+
+  /// Null = this guest type is not offered on the package.
+  int? priceFor(GuestType t) => switch (t) {
+    GuestType.adult => priceAdultCents,
+    GuestType.child => priceChildCents,
+    GuestType.senior => priceSeniorCents,
+  };
+
+  factory SamgyupPackage.fromMap(Map<String, dynamic> m) => SamgyupPackage(
+    id: m['id'] as String,
+    businessId: m['business_id'] as String,
+    name: m['name'] as String,
+    description: m['description'] as String?,
+    priceAdultCents: (m['price_adult_cents'] as num).toInt(),
+    priceChildCents: (m['price_child_cents'] as num?)?.toInt(),
+    priceSeniorCents: (m['price_senior_cents'] as num?)?.toInt(),
+    timeLimitMinutes: (m['time_limit_minutes'] as num?)?.toInt() ?? 90,
+    graceMinutes: (m['grace_minutes'] as num?)?.toInt() ?? 0,
+    overtimeFeeCents: (m['overtime_fee_cents'] as num?)?.toInt() ?? 0,
+    overtimeBlockMinutes: (m['overtime_block_minutes'] as num?)?.toInt() ?? 30,
+    sortOrder: (m['sort_order'] as num?)?.toInt() ?? 0,
+    isActive: _bool(m['is_active'], fallback: true),
+    version: (m['version'] as num?)?.toInt() ?? 1,
+  );
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'business_id': businessId,
+    'name': name,
+    'description': description,
+    'price_adult_cents': priceAdultCents,
+    'price_child_cents': priceChildCents,
+    'price_senior_cents': priceSeniorCents,
+    'time_limit_minutes': timeLimitMinutes,
+    'grace_minutes': graceMinutes,
+    'overtime_fee_cents': overtimeFeeCents,
+    'overtime_block_minutes': overtimeBlockMinutes,
+    'sort_order': sortOrder,
+    'is_active': isActive,
+  };
+}
+
+class SamgyupSession {
+  final String id;
+  final String businessId;
+  final String? tableId;
+  final String? orderId;
+  final String? staffId;
+  final String? staffName;
+  final String? shiftId;
+  final SamgyupSessionStatus status;
+  final DateTime startedAt;
+  final DateTime? endedAt;
+  final String? notes;
+  final int version;
+
+  const SamgyupSession({
+    required this.id,
+    required this.businessId,
+    this.tableId,
+    this.orderId,
+    this.staffId,
+    this.staffName,
+    this.shiftId,
+    this.status = SamgyupSessionStatus.open,
+    required this.startedAt,
+    this.endedAt,
+    this.notes,
+    this.version = 1,
+  });
+
+  bool get isOpen => status == SamgyupSessionStatus.open;
+
+  factory SamgyupSession.fromMap(Map<String, dynamic> m) => SamgyupSession(
+    id: m['id'] as String,
+    businessId: m['business_id'] as String,
+    tableId: m['table_id'] as String?,
+    orderId: m['order_id'] as String?,
+    staffId: m['staff_id'] as String?,
+    staffName: m['staff_name'] as String?,
+    shiftId: m['shift_id'] as String?,
+    status: _enumByName(
+      SamgyupSessionStatus.values,
+      m['status'],
+      SamgyupSessionStatus.open,
+    ),
+    startedAt: _utc(m['started_at']),
+    endedAt: _utcOrNull(m['ended_at']),
+    notes: m['notes'] as String?,
+    version: (m['version'] as num?)?.toInt() ?? 1,
+  );
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'business_id': businessId,
+    'table_id': tableId,
+    'order_id': orderId,
+    'staff_id': staffId,
+    'staff_name': staffName,
+    'shift_id': shiftId,
+    'status': status.name,
+    'started_at': startedAt.toUtc().toIso8601String(),
+    'ended_at': endedAt?.toUtc().toIso8601String(),
+    'notes': notes,
+  };
+}
+
+/// One package assignment for a group of guests. Price and limits are
+/// snapshots: editing the package later never changes an existing bill.
+class GuestPackage {
+  final String id;
+  final String businessId;
+  final String sessionId;
+  final String packageId;
+  final String packageName;
+  final GuestType guestType;
+  final int headCount;
+  final int unitPriceCents;
+  final int timeLimitMinutes;
+  final int graceMinutes;
+  final int overtimeFeeCents;
+  final int overtimeBlockMinutes;
+  final bool isActive;
+  final int version;
+
+  const GuestPackage({
+    required this.id,
+    required this.businessId,
+    required this.sessionId,
+    required this.packageId,
+    required this.packageName,
+    required this.guestType,
+    required this.headCount,
+    required this.unitPriceCents,
+    required this.timeLimitMinutes,
+    this.graceMinutes = 0,
+    this.overtimeFeeCents = 0,
+    this.overtimeBlockMinutes = 30,
+    this.isActive = true,
+    this.version = 1,
+  });
+
+  /// Builds an assignment from the package as it is right now.
+  /// Throws if the package does not offer [type].
+  factory GuestPackage.snapshot({
+    required String id,
+    required String sessionId,
+    required SamgyupPackage package,
+    required GuestType type,
+    required int headCount,
+  }) {
+    final price = package.priceFor(type);
+    if (price == null) {
+      throw ArgumentError('${package.name} has no ${type.name} price');
+    }
+    if (headCount <= 0) throw ArgumentError('headCount must be > 0');
+    return GuestPackage(
+      id: id,
+      businessId: package.businessId,
+      sessionId: sessionId,
+      packageId: package.id,
+      packageName: package.name,
+      guestType: type,
+      headCount: headCount,
+      unitPriceCents: price,
+      timeLimitMinutes: package.timeLimitMinutes,
+      graceMinutes: package.graceMinutes,
+      overtimeFeeCents: package.overtimeFeeCents,
+      overtimeBlockMinutes: package.overtimeBlockMinutes,
+    );
+  }
+
+  int get lineCents => unitPriceCents * headCount;
+
+  factory GuestPackage.fromMap(Map<String, dynamic> m) => GuestPackage(
+    id: m['id'] as String,
+    businessId: m['business_id'] as String,
+    sessionId: m['session_id'] as String,
+    packageId: m['package_id'] as String,
+    packageName: m['package_name'] as String,
+    guestType: _enumByName(GuestType.values, m['guest_type'], GuestType.adult),
+    headCount: (m['head_count'] as num).toInt(),
+    unitPriceCents: (m['unit_price_cents'] as num).toInt(),
+    timeLimitMinutes: (m['time_limit_minutes'] as num).toInt(),
+    graceMinutes: (m['grace_minutes'] as num?)?.toInt() ?? 0,
+    overtimeFeeCents: (m['overtime_fee_cents'] as num?)?.toInt() ?? 0,
+    overtimeBlockMinutes: (m['overtime_block_minutes'] as num?)?.toInt() ?? 30,
+    isActive: _bool(m['is_active'], fallback: true),
+    version: (m['version'] as num?)?.toInt() ?? 1,
+  );
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'business_id': businessId,
+    'session_id': sessionId,
+    'package_id': packageId,
+    'package_name': packageName,
+    'guest_type': guestType.name,
+    'head_count': headCount,
+    'unit_price_cents': unitPriceCents,
+    'time_limit_minutes': timeLimitMinutes,
+    'grace_minutes': graceMinutes,
+    'overtime_fee_cents': overtimeFeeCents,
+    'overtime_block_minutes': overtimeBlockMinutes,
+    'is_active': isActive,
+  };
+}
+
+class ClockEvent {
+  final String id;
+  final String businessId;
+  final String sessionId;
+  final ClockEventType type;
+  final int? minutes; // extend only
+  final DateTime occurredAt;
+  final String? staffId;
+  final String? note;
+
+  const ClockEvent({
+    required this.id,
+    required this.businessId,
+    required this.sessionId,
+    required this.type,
+    this.minutes,
+    required this.occurredAt,
+    this.staffId,
+    this.note,
+  });
+
+  factory ClockEvent.fromMap(Map<String, dynamic> m) => ClockEvent(
+    id: m['id'] as String,
+    businessId: m['business_id'] as String,
+    sessionId: m['session_id'] as String,
+    type: ClockEventType.values.firstWhere(
+      (t) => t.name == m['event_type'],
+      orElse: () => throw FormatException(
+        'Unknown clock event_type: ${m['event_type']}',
+      ),
+    ),
+    minutes: (m['minutes'] as num?)?.toInt(),
+    occurredAt: _utc(m['occurred_at']),
+    staffId: m['staff_id'] as String?,
+    note: m['note'] as String?,
+  );
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'business_id': businessId,
+    'session_id': sessionId,
+    'event_type': type.name,
+    'minutes': minutes,
+    'occurred_at': occurredAt.toUtc().toIso8601String(),
+    'staff_id': staffId,
+    'note': note,
+  };
+}
+
+class Refill {
+  final String id;
+  final String businessId;
+  final String sessionId;
+  final String? orderId;
+  final String? orderItemId;
+  final String productId;
+  final String? variantId;
+  final String productName;
+  final int quantity;
+  final String? staffId;
+  final DateTime createdAt;
+
+  const Refill({
+    required this.id,
+    required this.businessId,
+    required this.sessionId,
+    this.orderId,
+    this.orderItemId,
+    required this.productId,
+    this.variantId,
+    required this.productName,
+    required this.quantity,
+    this.staffId,
+    required this.createdAt,
+  });
+
+  factory Refill.fromMap(Map<String, dynamic> m) => Refill(
+    id: m['id'] as String,
+    businessId: m['business_id'] as String,
+    sessionId: m['session_id'] as String,
+    orderId: m['order_id'] as String?,
+    orderItemId: m['order_item_id'] as String?,
+    productId: m['product_id'] as String,
+    variantId: m['variant_id'] as String?,
+    productName: m['product_name'] as String,
+    quantity: (m['quantity'] as num).toInt(),
+    staffId: m['staff_id'] as String?,
+    createdAt: _utc(m['created_at']),
+  );
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'business_id': businessId,
+    'session_id': sessionId,
+    'order_id': orderId,
+    'order_item_id': orderItemId,
+    'product_id': productId,
+    'variant_id': variantId,
+    'product_name': productName,
+    'quantity': quantity,
+    'staff_id': staffId,
+    'created_at': createdAt.toUtc().toIso8601String(),
+  };
+}
+
+
+===== lib/core/utils/samgyup_clock.dart =====
+
+// lib/core/utils/samgyup_clock.dart
+//
+// Pure functions: session clock state and overtime from the event log.
+// No Flutter, Riverpod or clock access: callers pass `now`
+// (use TrustedClock.now() in the app).
+//
+// Rules
+//   * Events replay in (occurredAt, id) order, so arrival order from sync
+//     doesn't matter.
+//   * start begins running; pause/resume toggle; a pause while not running or
+//     a resume while running is ignored (a replayed duplicate can't corrupt
+//     the total); stop ends the clock and later events are ignored; extend
+//     adds minutes at any point before stop.
+//   * Overtime counts from the end of (time limit + extensions + grace), in
+//     whole blocks rounded UP, per guest package:
+//         blocks = ceil(secondsOver / (blockMinutes * 60))
+//         charge = blocks * overtimeFeeCents * headCount
+//   * Inactive guest packages never charge.
+
+import '../models/samgyup.dart';
+
+class ClockState {
+  /// Time actually spent running (pauses excluded).
+  final Duration active;
+
+  /// Sum of 'extend' minutes.
+  final int extensionMinutes;
+
+  /// True while the clock is counting.
+  final bool running;
+
+  /// True when started, not stopped, and currently paused.
+  final bool paused;
+
+  /// True once a stop event exists.
+  final bool stopped;
+
+  final DateTime? startedAt;
+
+  const ClockState({
+    required this.active,
+    required this.extensionMinutes,
+    required this.running,
+    required this.paused,
+    required this.stopped,
+    required this.startedAt,
+  });
+
+  static const empty = ClockState(
+    active: Duration.zero,
+    extensionMinutes: 0,
+    running: false,
+    paused: false,
+    stopped: false,
+    startedAt: null,
+  );
+}
+
+ClockState computeClock(List<ClockEvent> events, DateTime now) {
+  final sorted = [...events]..sort((a, b) {
+    final c = a.occurredAt.compareTo(b.occurredAt);
+    return c != 0 ? c : a.id.compareTo(b.id);
+  });
+
+  DateTime? startedAt;
+  DateTime? runningSince;
+  var active = Duration.zero;
+  var extension = 0;
+  var stopped = false;
+
+  for (final e in sorted) {
+    if (stopped) break;
+    switch (e.type) {
+      case ClockEventType.start:
+        if (startedAt == null) {
+          startedAt = e.occurredAt;
+          runningSince = e.occurredAt;
+        }
+      case ClockEventType.pause:
+        if (runningSince != null) {
+          active += _nonNegative(e.occurredAt.difference(runningSince));
+          runningSince = null;
+        }
+      case ClockEventType.resume:
+        if (startedAt != null && runningSince == null) {
+          runningSince = e.occurredAt;
+        }
+      case ClockEventType.extend:
+        if (startedAt != null) extension += e.minutes ?? 0;
+      case ClockEventType.stop:
+        if (runningSince != null) {
+          active += _nonNegative(e.occurredAt.difference(runningSince));
+          runningSince = null;
+        }
+        if (startedAt != null) stopped = true;
+    }
+  }
+
+  final running = runningSince != null && !stopped;
+  if (running) active += _nonNegative(now.difference(runningSince));
+
+  return ClockState(
+    active: active,
+    extensionMinutes: extension,
+    running: running,
+    paused: startedAt != null && !running && !stopped,
+    stopped: stopped,
+    startedAt: startedAt,
+  );
+}
+
+Duration _nonNegative(Duration d) => d.isNegative ? Duration.zero : d;
+
+/// Time left for [g] before overtime begins (zero once past it).
+Duration remainingFor(GuestPackage g, ClockState c) {
+  final allowed = Duration(
+    minutes: g.timeLimitMinutes + c.extensionMinutes + g.graceMinutes,
+  );
+  final left = allowed - c.active;
+  return left.isNegative ? Duration.zero : left;
+}
+
+int overtimeBlocks(GuestPackage g, ClockState c) {
+  final allowed = Duration(
+    minutes: g.timeLimitMinutes + c.extensionMinutes + g.graceMinutes,
+  );
+  final over = c.active - allowed;
+  if (over <= Duration.zero) return 0;
+  final blockSeconds = g.overtimeBlockMinutes * 60;
+  return (over.inSeconds + blockSeconds - 1) ~/ blockSeconds;
+}
+
+int overtimeCentsFor(GuestPackage g, ClockState c) =>
+    g.isActive ? overtimeBlocks(g, c) * g.overtimeFeeCents * g.headCount : 0;
+
+int sessionOvertimeCents(List<GuestPackage> guests, ClockState c) =>
+    guests.fold(0, (sum, g) => sum + overtimeCentsFor(g, c));
+
+
+===== lib/core/services/samgyup_sync_service.dart =====
+
+// lib/core/services/samgyup_sync_service.dart
+//
+// Pull side of Samgyup sync: Supabase -> SQLite, so every device sees the
+// same sessions, clocks and refills. (The push side is the sync queue.)
+//
+//   * Pulls on start, when connectivity returns, after the queue flushes
+//     (syncCompleteProvider) and on any realtime change, debounced.
+//   * Realtime needs the six samgyup_* tables in the supabase_realtime
+//     publication. If it isn't, pulls still happen on the other triggers.
+//   * Start it only in Samgyup mode: ref.watch(samgyupSyncProvider) from
+//     SamgyupHome.
+
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../features/auth/auth_provider.dart';
+import '../../features/tables/table_provider.dart';
+import '../providers/app_context_provider.dart';
+import 'connectivity_service.dart';
+import 'samgyup_repository.dart';
+import 'sync_queue_service.dart';
+
+/// Sessions started within this many days get their children pulled.
+const _kChildWindowDays = 3;
+const _kChunk = 20;
+
+final samgyupSyncProvider = Provider<SamgyupSyncController>((ref) {
+  final businessId = ref.watch(activeBusinessIdProvider);
+  final c = SamgyupSyncController(ref, businessId);
+  ref.listen<bool>(isOnlineProvider, (prev, next) {
+    if (next && prev == false) c.schedulePull();
+  });
+  ref.listen<DateTime?>(syncCompleteProvider, (_, _) => c.schedulePull());
+  ref.onDispose(c.dispose);
+  c.start();
+  return c;
+});
+
+class SamgyupSyncController {
+  final Ref _ref;
+  final String? _businessId;
+  RealtimeChannel? _channel;
+  Timer? _debounce;
+  bool _pulling = false;
+  bool _again = false;
+  bool _disposed = false;
+
+  SamgyupSyncController(this._ref, this._businessId);
+
+  void start() {
+    if (_businessId == null) return;
+    _subscribe();
+    schedulePull(immediate: true);
+  }
+
+  void dispose() {
+    _disposed = true;
+    _debounce?.cancel();
+    final ch = _channel;
+    if (ch != null) {
+      try {
+        _ref.read(supabaseClientProvider).removeChannel(ch);
+      } catch (_) {}
+    }
+  }
+
+  void schedulePull({bool immediate = false}) {
+    if (_disposed || _businessId == null) return;
+    _debounce?.cancel();
+    _debounce = Timer(
+      immediate ? Duration.zero : const Duration(milliseconds: 800),
+      () => unawaited(pull()),
+    );
+  }
+
+  void _subscribe() {
+    if (!_ref.read(isOnlineProvider)) return;
+    try {
+      var ch = _ref
+          .read(supabaseClientProvider)
+          .channel('samgyup_$_businessId');
+      for (final t in const [
+        'samgyup_packages',
+        'samgyup_package_items',
+        'samgyup_sessions',
+        'samgyup_guest_packages',
+        'samgyup_clock_events',
+        'samgyup_refills',
+      ]) {
+        ch = ch.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: t,
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'business_id',
+            value: _businessId!,
+          ),
+          callback: (_) => schedulePull(),
+        );
+      }
+      _channel = ch.subscribe();
+    } catch (e) {
+      debugPrint('[Samgyup] realtime subscribe failed: $e');
+    }
+  }
+
+  List<Map<String, dynamic>> _rows(Object? r) =>
+      List<Map<String, dynamic>>.from(r as List);
+
+  Future<List<Map<String, dynamic>>> _byIds(
+    SupabaseClient c,
+    String table,
+    List<String> ids,
+  ) async {
+    final out = <Map<String, dynamic>>[];
+    for (var i = 0; i < ids.length; i += _kChunk) {
+      final chunk = ids.sublist(i, min(i + _kChunk, ids.length));
+      out.addAll(_rows(await c.from(table).select().inFilter('session_id', chunk)));
+    }
+    return out;
+  }
+
+  Future<void> pull() async {
+    final businessId = _businessId;
+    if (businessId == null || _disposed) return;
+    if (!_ref.read(isOnlineProvider)) return;
+    if (_pulling) {
+      _again = true;
+      return;
+    }
+    _pulling = true;
+    try {
+      final c = _ref.read(supabaseClientProvider);
+      final cutoff =
+          DateTime.now()
+              .toUtc()
+              .subtract(const Duration(days: _kChildWindowDays))
+              .toIso8601String();
+
+      final packages = _rows(
+        await c.from('samgyup_packages').select().eq('business_id', businessId),
+      );
+      final items = _rows(
+        await c
+            .from('samgyup_package_items')
+            .select()
+            .eq('business_id', businessId),
+      );
+      final open = _rows(
+        await c
+            .from('samgyup_sessions')
+            .select()
+            .eq('business_id', businessId)
+            .eq('status', 'open'),
+      );
+      final recent = _rows(
+        await c
+            .from('samgyup_sessions')
+            .select()
+            .eq('business_id', businessId)
+            .gte('started_at', cutoff),
+      );
+      final byId = {for (final s in [...recent, ...open]) s['id'] as String: s};
+      final sessions = byId.values.toList();
+      final ids = byId.keys.toList();
+
+      final result = await _ref
+          .read(samgyupRepositoryProvider)
+          .mergeRemote(
+            packages: packages,
+            packageItems: items,
+            sessions: sessions,
+            guestPackages: await _byIds(c, 'samgyup_guest_packages', ids),
+            clockEvents: await _byIds(c, 'samgyup_clock_events', ids),
+            refills: await _byIds(c, 'samgyup_refills', ids),
+          );
+
+      if (_disposed) return;
+      _ref.read(samgyupRevisionProvider.notifier).state++;
+      // Another device opened or closed a table: re-read table occupancy.
+      if (result.sessionsChanged > 0) {
+        unawaited(_ref.read(tableProvider.notifier).refresh());
+      }
+    } catch (e, s) {
+      debugPrint('[Samgyup] pull failed: $e\n$s');
+    } finally {
+      _pulling = false;
+      if (_again && !_disposed) {
+        _again = false;
+        schedulePull();
+      }
+    }
+  }
+}
+
+
+===== lib/features/tables/floor_plan_view.dart =====
+
+// lib/features/tables/floor_plan_view.dart
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'table_provider.dart';
+import '../../shared/widgets/app_colors.dart';
+import '../../core/models/cart_item.dart';
+import '../../core/models/order.dart';
+import '../../core/providers/cart_provider.dart';
+import '../../core/providers/order_provider.dart';
+import '../auth/auth_provider.dart';
+import '../pos/dialogs/checkout_dialog.dart';
+import 'open_tab_provider.dart';
+import '../../core/providers/app_context_provider.dart';
+import '../../core/services/connectivity_service.dart';
+import '../../core/services/local_db_service.dart';
+
+class FloorPlanView extends ConsumerStatefulWidget {
+  /// Called when user taps a free table to select it
+  final ValueChanged<String>? onSelectTable;
+
+  /// If true, tables are draggable (settings/edit mode)
+  final bool editMode;
+
+  const FloorPlanView({super.key, this.onSelectTable, this.editMode = false});
+
+  @override
+  ConsumerState<FloorPlanView> createState() => _FloorPlanViewState();
+}
+
+class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
+  bool _dirty = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tableState = ref.watch(tableProvider);
+    final tables = tableState.tables;
+    final selected = tableState.selectedTableName;
+
+    return Column(
+      children: [
+        if (widget.editMode && _dirty)
+          Container(
+            color: AppColors.warning.withValues(alpha: 0.1),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.edit_location_outlined,
+                  size: 14,
+                  color: AppColors.warning,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Layout changed — save to persist',
+                    style: TextStyle(fontSize: 12, color: AppColors.warning),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    await ref.read(tableProvider.notifier).saveLayout();
+                    if (mounted) setState(() => _dirty = false);
+                  },
+                  child: const Text('Save Layout'),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child:
+              tables.isEmpty
+                  ? const Center(
+                    child: Text(
+                      'No tables set up yet',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 13,
+                      ),
+                    ),
+                  )
+                  : !widget.editMode
+                  ? _buildFitted(tables, selected)
+                  : InteractiveViewer(
+                    boundaryMargin: const EdgeInsets.all(200),
+                    minScale: 0.5,
+                    maxScale: 2.5,
+                    child: SizedBox(
+                      width: 1000,
+                      height: 800,
+                      child: Stack(
+                        children: [
+                          // Grid background
+                          Positioned.fill(
+                            child: CustomPaint(painter: _GridPainter()),
+                          ),
+                          // Tables
+                          ...tables.map((table) {
+                            return _TableWidget(
+                              key: ValueKey(table.uuid ?? table.name),
+                              table: table,
+                              isSelected: selected == table.name,
+                              editMode: widget.editMode,
+                              onTap: () {
+                                if (widget.editMode) return;
+                                if (table.status == TableStatus.occupied) {
+                                  _showOccupiedSheet(table);
+                                } else {
+                                  ref
+                                      .read(tableProvider.notifier)
+                                      .selectTable(table.name);
+                                  widget.onSelectTable?.call(table.name);
+                                }
+                              },
+                              onDragEnd: (x, y) {
+                                ref
+                                    .read(tableProvider.notifier)
+                                    .moveTable(table.name, x, y);
+                                setState(() => _dirty = true);
+                              },
+                            );
+                          }),
+                        ],
+                      ),
+                    ),
+                  ),
+        ),
+      ],
+    );
+  }
+
+  void _handleTap(TableEntry table) {
+    if (widget.editMode) return;
+    if (table.status == TableStatus.occupied) {
+      _showOccupiedSheet(table);
+    } else {
+      ref.read(tableProvider.notifier).selectTable(table.name);
+      widget.onSelectTable?.call(table.name);
+    }
+  }
+
+  /// View mode: crop to the tables' bounding box and scale down to fit.
+  Widget _buildFitted(List<TableEntry> tables, String? selected) {
+    const pad = 8.0;
+    var minX = double.infinity, minY = double.infinity;
+    var maxX = -double.infinity, maxY = -double.infinity;
+    for (final t in tables) {
+      if (t.x < minX) minX = t.x;
+      if (t.y < minY) minY = t.y;
+      if (t.x + t.w > maxX) maxX = t.x + t.w;
+      if (t.y + t.h > maxY) maxY = t.y + t.h;
+    }
+    final width = maxX - minX + pad * 2;
+    final height = maxY - minY + pad * 2;
+
+    return Center(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: Stack(
+            children: [
+              for (final table in tables)
+                _TableWidget(
+                  key: ValueKey(table.uuid ?? table.name),
+                  table: table.copyWith(
+                    x: table.x - minX + pad,
+                    y: table.y - minY + pad,
+                  ),
+                  isSelected: selected == table.name,
+                  editMode: false,
+                  onTap: () => _handleTap(table),
+                  onDragEnd: (_, _) {},
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showOccupiedSheet(TableEntry table) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder:
+          (ctx) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(
+                    'Table ${table.name}',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.add_shopping_cart),
+                  title: const Text('Add items to tab'),
+                  onTap: () => Navigator.pop(ctx, 'add'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.payments_outlined),
+                  title: const Text('Pay'),
+                  onTap: () => Navigator.pop(ctx, 'pay'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.event_available_outlined),
+                  title: const Text('Free table'),
+                  onTap: () => Navigator.pop(ctx, 'free'),
+                ),
+              ],
+            ),
+          ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'add':
+        await _startAddToTab(table);
+      case 'pay':
+        await _startPay(table);
+      case 'free':
+        _confirmFree(context, table.name);
+    }
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  /// Latest unpaid, non-cancelled order for this table (online lookup).
+  /// Latest unpaid, non-cancelled order for this table. Online lookup first,
+  /// local cache when offline or on a network failure.
+  Future<Map<String, dynamic>?> _findOpenOrder(TableEntry table) async {
+    final uuid = table.uuid;
+    if (uuid == null) return null;
+    if (ref.read(isOnlineProvider)) {
+      try {
+        return await ref
+            .read(supabaseClientProvider)
+            .from('orders')
+            .select('id, order_number, total_amount')
+            .eq('table_id', uuid)
+            .isFilter('paid_at', null)
+            .neq('status', 'cancelled')
+            .order('created_at', ascending: false)
+            .limit(1)
+            .maybeSingle();
+      } catch (_) {
+        /* fall through to local */
+      }
+    }
+    final businessId = ref.read(activeBusinessIdProvider);
+    if (businessId == null) return null;
+    final local = await ref.read(localDbServiceProvider).getOrders(businessId);
+    final open =
+        local
+            .where(
+              (o) =>
+                  o.tableId == uuid &&
+                  o.paidAt == null &&
+                  o.status != OrderStatus.cancelled,
+            )
+            .toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    if (open.isEmpty) return null;
+    final o = open.first;
+    return {
+      'id': o.id,
+      'order_number': o.orderNumber,
+      'total_amount': o.totalAmount,
+    };
+  }
+
+  Future<void> _startAddToTab(TableEntry table) async {
+    if (ref.read(cartProvider).isNotEmpty) {
+      _toast('Send or hold the current cart first.');
+      return;
+    }
+    final row = await _findOpenOrder(table);
+    if (!mounted) return;
+    if (row == null) {
+      _toast(
+        'No open order found for Table ${table.name} (needs a connection).',
+      );
+      return;
+    }
+    ref.read(openTabProvider.notifier).state = OpenTab(
+      orderId: row['id'] as String,
+      orderNumber: row['order_number'] as int,
+      tableName: table.name,
+      existingTotal: (row['total_amount'] as num).toDouble(),
+    );
+    if (ref.read(tableProvider).selectedTableName != table.name) {
+      ref.read(tableProvider.notifier).selectTable(table.name);
+    }
+    widget.onSelectTable?.call(table.name); // closes sheet / collapses panel
+  }
+
+  Future<void> _startPay(TableEntry table) async {
+    if (ref.read(cartProvider).isNotEmpty) {
+      _toast('Send or hold the current cart first.');
+      return;
+    }
+    final row = await _findOpenOrder(table);
+    if (!mounted) return;
+    if (row == null) {
+      _toast(
+        'No open order found for Table ${table.name} (needs a connection).',
+      );
+      return;
+    }
+    final orderId = row['id'] as String;
+    try {
+      // Prefer the stream's copy: promo lines are already grouped there.
+      Order? order =
+          ref
+              .read(ordersStreamProvider)
+              .asData
+              ?.value
+              .where((o) => o.id == orderId)
+              .firstOrNull;
+      if (order == null || order.items.isEmpty) {
+        order = await ref
+            .read(orderServiceProvider)
+            .fetchOrderWithItems(orderId);
+      }
+      final cart = ref.read(cartProvider.notifier);
+      cart.clear();
+      cart.loadItems(
+        order.items,
+        orderDiscountAmount: order.discountAmount,
+        orderDiscountType: DiscountType.fixed,
+        tipAmount: order.tipAmount,
+      );
+      if (ref.read(tableProvider).selectedTableName != table.name) {
+        ref.read(tableProvider.notifier).selectTable(table.name);
+      }
+      if (!mounted) return;
+      final paid = await showDialog<Order>(
+        context: context,
+        barrierDismissible: false,
+        builder:
+            (_) => CheckoutDialog(
+              featureManager: ref.read(featureManagerProvider),
+              existingOrderId: orderId,
+              existingOrder: order, // enables "Print Bill"
+            ),
+      );
+      // Cancelled: don't leave the tab's items sitting in the cart.
+      if (paid == null && mounted) ref.read(cartProvider.notifier).clear();
+    } catch (e) {
+      _toast('Could not open payment: $e');
+    }
+  }
+
+  void _confirmFree(BuildContext context, String name) {
+    showDialog(
+      context: context,
+      builder:
+          (_) => AlertDialog(
+            title: const Text('Free table?'),
+            content: Text(
+              'Table "$name" may still have an unpaid order. '
+              'Freeing it will not cancel or pay that order — it stays open in '
+              'Orders → Active. Mark as available anyway?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                  ref.read(tableProvider.notifier).freeTable(name);
+                },
+                child: const Text(
+                  'Free Table',
+                  style: TextStyle(color: AppColors.success),
+                ),
+              ),
+            ],
+          ),
+    );
+  }
+}
+
+// ── Table widget ──────────────────────────────────────────────────────────────
+
+class _TableWidget extends StatefulWidget {
+  final TableEntry table;
+  final bool isSelected;
+  final bool editMode;
+  final VoidCallback onTap;
+  final void Function(double x, double y) onDragEnd;
+
+  const _TableWidget({
+    super.key,
+    required this.table,
+    required this.isSelected,
+    required this.editMode,
+    required this.onTap,
+    required this.onDragEnd,
+  });
+
+  @override
+  State<_TableWidget> createState() => _TableWidgetState();
+}
+
+class _TableWidgetState extends State<_TableWidget> {
+  late double _x;
+  late double _y;
+
+  @override
+  void initState() {
+    super.initState();
+    _x = widget.table.x;
+    _y = widget.table.y;
+  }
+
+  @override
+  void didUpdateWidget(_TableWidget old) {
+    super.didUpdateWidget(old);
+    if (!widget.editMode) {
+      _x = widget.table.x;
+      _y = widget.table.y;
+    }
+  }
+
+  Color get _bgColor {
+    if (widget.isSelected) return AppColors.primary;
+    if (widget.table.status == TableStatus.occupied) {
+      return AppColors.danger.withValues(alpha: 0.15);
+    }
+    return Colors.white;
+  }
+
+  Color get _borderColor {
+    if (widget.isSelected) return AppColors.primary;
+    if (widget.table.status == TableStatus.occupied) {
+      return AppColors.danger.withValues(alpha: 0.6);
+    }
+    return AppColors.divider;
+  }
+
+  Color get _textColor {
+    if (widget.isSelected) return Colors.white;
+    if (widget.table.status == TableStatus.occupied) return AppColors.danger;
+    return AppColors.textPrimary;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.table.w;
+    final h = widget.table.h;
+
+    Widget tableBox = GestureDetector(
+      onTap: widget.onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        width: w,
+        height: h,
+        decoration: BoxDecoration(
+          color: _bgColor,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: _borderColor, width: 2),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.06),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              widget.table.status == TableStatus.occupied
+                  ? Icons.people_outlined
+                  : Icons.table_restaurant_outlined,
+              size: 20,
+              color: _textColor.withValues(alpha: 0.7),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              widget.table.name,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: _textColor,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              widget.table.status == TableStatus.occupied
+                  ? 'Busy'
+                  : widget.isSelected
+                  ? 'Selected'
+                  : 'Free',
+              style: TextStyle(
+                fontSize: 9,
+                color: _textColor.withValues(alpha: 0.7),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (widget.editMode) {
+      tableBox = Draggable(
+        feedback: Material(
+          color: Colors.transparent,
+          child: Opacity(opacity: 0.7, child: tableBox),
+        ),
+        childWhenDragging: Opacity(opacity: 0.2, child: tableBox),
+        onDragEnd: (details) {
+          final canvas = context.findAncestorRenderObjectOfType<RenderBox>();
+          if (canvas == null) return;
+          final localPos = canvas.globalToLocal(details.offset);
+          setState(() {
+            _x = localPos.dx.clamp(0, 920);
+            _y = localPos.dy.clamp(0, 720);
+          });
+          widget.onDragEnd(_x, _y);
+        },
+        child: tableBox,
+      );
+    }
+
+    return Positioned(left: _x, top: _y, child: tableBox);
+  }
+}
+
+// ── Grid background painter ───────────────────────────────────────────────────
+
+class _GridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint =
+        Paint()
+          ..color = AppColors.divider.withValues(alpha: 0.5)
+          ..strokeWidth = 0.5;
+
+    const step = 40.0;
+    for (double x = 0; x <= size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    }
+    for (double y = 0; y <= size.height; y += step) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GridPainter old) => false;
+}
+
+
+===== lib/features/tables/table_provider.dart =====
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../features/auth/auth_provider.dart';
+import 'package:flutter/foundation.dart';
+import '../../core/models/order.dart';
+import '../../core/services/local_db_service.dart';
+
+enum TableStatus { available, occupied, reserved }
+
+class TableEntry {
+  final String name;
+  final String? uuid;
+  final TableStatus status;
+  final String? orderId;
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+
+  const TableEntry({
+    required this.name,
+    this.uuid,
+    this.status = TableStatus.available,
+    this.orderId,
+    this.x = 0,
+    this.y = 0,
+    this.w = 80,
+    this.h = 80,
+  });
+
+  TableEntry copyWith({
+    String? uuid,
+    TableStatus? status,
+    String? orderId,
+    bool clearOrder = false,
+    double? x,
+    double? y,
+    double? w,
+    double? h,
+  }) {
+    return TableEntry(
+      name: name,
+      uuid: uuid ?? this.uuid,
+      status: status ?? this.status,
+      orderId: clearOrder ? null : (orderId ?? this.orderId),
+      x: x ?? this.x,
+      y: y ?? this.y,
+      w: w ?? this.w,
+      h: h ?? this.h,
+    );
+  }
+}
+
+class TableState {
+  final List<TableEntry> tables;
+  final String? selectedTableName;
+  final bool isLoading;
+
+  const TableState({
+    required this.tables,
+    this.selectedTableName,
+    this.isLoading = false,
+  });
+
+  TableState copyWith({
+    List<TableEntry>? tables,
+    String? selectedTableName,
+    bool clearSelection = false,
+    bool? isLoading,
+  }) {
+    return TableState(
+      tables: tables ?? this.tables,
+      selectedTableName:
+          clearSelection ? null : selectedTableName ?? this.selectedTableName,
+      isLoading: isLoading ?? this.isLoading,
+    );
+  }
+
+  String? uuidForTable(String name) {
+    try {
+      return tables.firstWhere((t) => t.name == name).uuid;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? tableNameForUuid(String uuid) {
+    try {
+      return tables.firstWhere((t) => t.uuid == uuid).name;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class TableNotifier extends StateNotifier<TableState> {
+  final SupabaseClient _client;
+  final String? _businessId;
+
+  TableNotifier({required SupabaseClient client, required String? businessId})
+    : _client = client,
+      _businessId = businessId,
+      super(const TableState(tables: [], isLoading: true)) {
+    if (businessId != null) _loadTables();
+  }
+  /// Soft-hides a table (is_active = false) so historical orders keep their
+  /// reference. Returns null on success, or a message to show the user.
+  Future<String?> deleteTable(String uuid) async {
+    try {
+      final rows = await _client
+          .from('restaurant_tables')
+          .update({'is_active': false})
+          .eq('id', uuid)
+          .select('id');
+      if ((rows as List).isEmpty) {
+        return 'Could not hide the table. It was not found or you do not have permission.';
+      }
+    } catch (e) {
+      return 'Could not hide the table: $e';
+    }
+    await _loadTables();
+    return null;
+  }
+
+  List<TableEntry> _parseRows(List rows) =>
+      rows.map((r) {
+        final row = Map<String, dynamic>.from(r as Map);
+        final meta = (row['metadata'] as Map?)?.cast<String, dynamic>() ?? {};
+        final openOrder =
+            (row['orders'] as List?)
+                ?.cast<Map<String, dynamic>>()
+                .where(
+                  (o) => o['paid_at'] == null && o['status'] != 'cancelled',
+                )
+                .firstOrNull;
+        return TableEntry(
+          name: row['table_number'].toString(),
+          uuid: row['id'] as String,
+          // Occupied = has a real open order. The is_occupied flag goes
+          // stale whenever the fire-and-forget update fails.
+          status:
+              openOrder != null ? TableStatus.occupied : TableStatus.available,
+          x: (meta['x'] as num?)?.toDouble() ?? 0,
+          y: (meta['y'] as num?)?.toDouble() ?? 0,
+          w: (meta['w'] as num?)?.toDouble() ?? 80,
+          h: (meta['h'] as num?)?.toDouble() ?? 80,
+          orderId: openOrder?['id'] as String?,
+        );
+      }).toList();
+
+  Future<void> _loadTables() async {
+    if (_businessId == null) return;
+    final local = LocalDbService();
+    final key = 'tables:$_businessId';
+    state = state.copyWith(isLoading: true);
+    try {
+      final tableRows = await _client
+          .from('restaurant_tables')
+          .select('id, table_number, is_occupied, metadata')
+          .eq('business_id', _businessId)
+          .eq('is_active', true)
+          .order('table_number')
+          .timeout(const Duration(seconds: 8));
+      // Only open orders (uses your idx_orders_open_tickets index).
+      final openRows = await _client
+          .from('orders')
+          .select('id, status, paid_at, table_id')
+          .eq('business_id', _businessId)
+          .isFilter('paid_at', null)
+          .neq('status', 'cancelled')
+          .not('table_id', 'is', null)
+          .timeout(const Duration(seconds: 8));
+      final byTable = <String, List<Map<String, dynamic>>>{};
+      for (final o in openRows as List) {
+        final m = Map<String, dynamic>.from(o as Map);
+        byTable.putIfAbsent(m['table_id'] as String, () => []).add(m);
+      }
+      final rows = [
+        for (final t in tableRows as List)
+          {
+            ...Map<String, dynamic>.from(t as Map),
+            'orders': byTable[(t)['id']] ?? <Map<String, dynamic>>[],
+          },
+      ];
+      await local.setKv(key, rows);
+      state = state.copyWith(
+        tables: _parseRows(rows as List),
+        isLoading: false,
+      );
+    } catch (e) {
+      debugPrint('[Tables] load failed, using cache: $e');
+      final cached = await local.getKv(key);
+      var tables = cached is List ? _parseRows(cached) : <TableEntry>[];
+      tables = await _overlayLocalOccupancy(tables, local);
+      state = state.copyWith(tables: tables, isLoading: false);
+    }
+  }
+
+  /// Offline: work out which tables are occupied from local unpaid orders.
+  Future<List<TableEntry>> _overlayLocalOccupancy(
+    List<TableEntry> tables,
+    LocalDbService local,
+  ) async {
+    try {
+      final orders = await local.getOrders(_businessId!);
+      final byId = {for (final o in orders) o.id: o};
+      final open = <String, Order>{};
+      for (final o in orders) {
+        if (o.tableId == null || o.paidAt != null) continue;
+        if (o.status == OrderStatus.cancelled) continue;
+        open.putIfAbsent(o.tableId!, () => o); // newest first
+      }
+      return [
+        for (final t in tables)
+          if (t.uuid != null && open.containsKey(t.uuid))
+            t.copyWith(status: TableStatus.occupied, orderId: open[t.uuid]!.id)
+          else if (t.orderId != null && byId[t.orderId] != null)
+            t.copyWith(status: TableStatus.available, clearOrder: true)
+          else
+            t,
+      ];
+    } catch (_) {
+      return tables;
+    }
+  }
+
+  Future<void> refresh() => _loadTables();
+
+  void selectTable(String name) {
+    if (state.selectedTableName == name) {
+      state = state.copyWith(clearSelection: true);
+    } else {
+      state = state.copyWith(selectedTableName: name);
+    }
+  }
+
+  void clearSelection() => state = state.copyWith(clearSelection: true);
+
+  void occupyTable(String name, String orderId) {
+    state = state.copyWith(
+      tables: [
+        for (final t in state.tables)
+          if (t.name == name)
+            t.copyWith(status: TableStatus.occupied, orderId: orderId)
+          else
+            t,
+      ],
+    );
+    _updateOccupied(name, occupied: true);
+  }
+
+  void freeTable(String name) {
+    state = state.copyWith(
+      tables: [
+        for (final t in state.tables)
+          if (t.name == name)
+            t.copyWith(status: TableStatus.available, clearOrder: true)
+          else
+            t,
+      ],
+      clearSelection: state.selectedTableName == name,
+    );
+    _updateOccupied(name, occupied: false);
+  }
+
+  void moveTable(String name, double x, double y) {
+    state = state.copyWith(
+      tables: [
+        for (final t in state.tables)
+          if (t.name == name) t.copyWith(x: x, y: y) else t,
+      ],
+    );
+  }
+
+  Future<void> saveLayout() async {
+    if (_businessId == null) return;
+    for (final t in state.tables) {
+      if (t.uuid == null) continue;
+      try {
+        await _client
+            .from('restaurant_tables')
+            .update({
+              'metadata': {'x': t.x, 'y': t.y, 'w': t.w, 'h': t.h},
+            })
+            .eq('id', t.uuid!);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _updateOccupied(String name, {required bool occupied}) async {
+    if (_businessId == null) return;
+    try {
+      await _client
+          .from('restaurant_tables')
+          .update({'is_occupied': occupied})
+          .eq('business_id', _businessId)
+          .eq('table_number', name);
+    } catch (_) {}
+  }
+}
+
+final tableProvider = StateNotifierProvider<TableNotifier, TableState>((ref) {
+  final client = ref.watch(supabaseClientProvider);
+  final businessId = ref.watch(
+    profileProvider.select((p) => p.value?.businessId),
+  );
+  return TableNotifier(client: client, businessId: businessId);
+});
+
+final selectedTableProvider = Provider<String?>((ref) {
+  return ref.watch(tableProvider).selectedTableName;
+});
+
+
+===== lib/features/tables/open_tab_provider.dart =====
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/models/order.dart';
+
+class OpenTab {
+  final String orderId;
+  final int orderNumber;
+
+  /// Null for a ticket with no table (walk-in / takeout).
+  final String? tableName;
+  final String? customerName;
+  final double existingTotal;
+
+  const OpenTab({
+    required this.orderId,
+    required this.orderNumber,
+    this.tableName,
+    this.customerName,
+    required this.existingTotal,
+  });
+  String get displayNumber => formatOrderNumber(orderNumber);
+
+  String get label =>
+      tableName != null
+          ? 'Table $tableName'
+          : (customerName?.isNotEmpty == true
+              ? customerName!
+              : 'Walk-in ticket');
+}
+
+/// Non-null while the cashier is adding a new round to an existing order.
+final openTabProvider = StateProvider<OpenTab?>((ref) => null);
+
+
+===== lib/core/providers/role_permissions_provider.dart =====
+
+// lib/core/providers/role_permissions_provider.dart
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../models/staff.dart';
+import '../providers/staff_provider.dart';
+import '../../features/auth/auth_provider.dart';
+import '../services/local_db_service.dart';
+import '../services/connectivity_service.dart';
+
+// All tabs in the app
+const kAllTabs = [
+  'pos',
+  'orders',
+  'kitchen',
+  'inventory',
+  'utang',
+  'reports',
+  'settings',
+];
+
+// Tabs available per business type
+const kRestaurantTabs = [
+  'pos',
+  'orders',
+  'kitchen',
+  'inventory',
+  'utang',
+  'reports',
+  'settings',
+];
+const kRetailTabs = [
+  'pos',
+  'orders',
+  'inventory',
+  'utang',
+  'reports',
+  'settings',
+];
+
+List<String> tabsForBusinessType(bool isRestaurant) =>
+    isRestaurant ? kRestaurantTabs : kRetailTabs;
+
+// Default permissions per role — restaurant
+const kDefaultPermissions = <String, List<String>>{
+  'manager': ['pos', 'orders', 'kitchen', 'inventory', 'utang', 'reports'],
+  'cashier': ['pos', 'orders', 'utang'],
+  'kitchen': ['kitchen'],
+};
+
+// Default permissions per role — retail
+const kDefaultPermissionsRetail = <String, List<String>>{
+  'cashier': ['pos', 'orders', 'utang'],
+};
+
+// ── State ─────────────────────────────────────────────────────────────────────
+
+typedef RolePermMap = Map<String, Set<String>>;
+
+class RolePermissionsNotifier extends AsyncNotifier<RolePermMap> {
+  Map<String, dynamic>? _cachedRaw;
+
+  Future<void> refresh() async {
+    state = const AsyncLoading();
+    state = AsyncData(await build());
+  }
+
+  @override
+  Future<RolePermMap> build() async {
+    final profile = await ref.watch(profileProvider.future);
+    debugPrint('[Perms] businessId: ${profile?.businessId}');
+    if (profile?.businessId == null) return _defaults();
+
+    final client = ref.watch(supabaseClientProvider);
+    final local = ref.read(localDbServiceProvider);
+    final cacheKey = 'role_perms:${profile!.businessId}';
+
+    Map<String, dynamic>? raw;
+    try {
+      final row = await client
+          .from('business_configs')
+          .select('role_permissions')
+          .eq('business_id', profile.businessId!)
+          .maybeSingle()
+          .timeout(Duration(seconds: ref.read(isOnlineProvider) ? 5 : 1));
+      raw = row?['role_permissions'] as Map<String, dynamic>?;
+      if (raw != null) await local.setKv(cacheKey, raw);
+    } catch (e) {
+      debugPrint('[RolePermissions] load failed, trying cache: $e');
+      final cached = await local.getKv(cacheKey);
+      if (cached is Map) raw = Map<String, dynamic>.from(cached);
+      ref.listen<bool>(isOnlineProvider, (prev, next) {
+        if (next && prev == false) ref.invalidateSelf();
+      });
+    }
+
+    if (raw == null) return _defaults();
+    _cachedRaw = raw;
+
+    final businessType = ref.read(businessTypeProvider);
+    final isRestaurant = businessType?.isRestaurant ?? false;
+    final validTabs = tabsForBusinessType(isRestaurant).toSet();
+
+    final result = raw.map((role, value) {
+      final List<dynamic> tabList =
+          value is Map ? (value['screens'] as List? ?? []) : (value as List);
+      return MapEntry(role, Set<String>.from(tabList).intersection(validTabs));
+    });
+    debugPrint('[Perms] resolved: $result');
+    return result;
+  }
+
+  RolePermMap _defaults() {
+    final businessType = ref.read(businessTypeProvider);
+    final isRestaurant = businessType?.isRestaurant ?? false;
+    final source =
+        isRestaurant ? kDefaultPermissions : kDefaultPermissionsRetail;
+    return source.map((role, tabs) => MapEntry(role, Set<String>.from(tabs)));
+  }
+
+  Future<void> toggle(String role, String tab) async {
+    // Custom role/permission editing is Pro-only — Starter/Growth use the
+    // fixed defaults from registration (kDefaultPermissions /
+    // kDefaultPermissionsRetail). Reading tabs (activeStaffTabsProvider)
+    // stays unrestricted — that's core navigation, not customization.
+    if (!ref.read(featureManagerProvider).canEditCustomRoles) {
+      throw Exception(
+        'Custom role permissions require the Pro plan. Upgrade to customize staff access.',
+      );
+    }
+    final current = state.value ?? _defaults();
+    final updated = Map<String, Set<String>>.from(
+      current.map((r, tabs) => MapEntry(r, Set<String>.from(tabs))),
+    );
+
+    final roleTabs = updated[role] ?? {};
+    if (roleTabs.contains(tab)) {
+      roleTabs.remove(tab);
+    } else {
+      roleTabs.add(tab);
+    }
+    updated[role] = roleTabs;
+    state = AsyncData(updated);
+
+    // Persist — merge screens back into the existing capability map
+    final profile = ref.read(profileProvider).value;
+    if (profile?.businessId == null) return;
+
+    final client = ref.read(supabaseClientProvider);
+    try {
+      // Read current raw JSONB so we preserve capability fields
+      final row =
+          await client
+              .from('business_configs')
+              .select('role_permissions')
+              .eq('business_id', profile!.businessId!)
+              .maybeSingle();
+
+      final raw = (row?['role_permissions'] as Map<String, dynamic>?) ?? {};
+
+      final merged = updated.map((r, tabs) {
+        final existing =
+            raw[r] is Map
+                ? Map<String, dynamic>.from(raw[r] as Map)
+                : <String, dynamic>{};
+        existing['screens'] = tabs.toList();
+        return MapEntry(r, existing);
+      });
+
+      await client
+          .from('business_configs')
+          .update({'role_permissions': merged})
+          .eq('business_id', profile.businessId!);
+    } catch (e) {
+      debugPrint('[RolePermissions] save failed: $e');
+      // Revert optimistic update on failure
+      state = AsyncData(current);
+    }
+  }
+
+  /// Toggles a single capability flag (e.g. 'can_void_item') for [role].
+  /// Same Pro-only gate as toggle(), and same read-merge-write pattern so
+  /// concurrent screens/capability edits never clobber each other's keys.
+  /// Reloads from Supabase afterward (rather than an optimistic local
+  /// update) so _cachedRaw — which capabilitiesFor() reads from — stays
+  /// authoritative.
+  Future<void> toggleCapability(String role, String key) async {
+    if (!ref.read(featureManagerProvider).canEditCustomRoles) {
+      throw Exception(
+        'Custom role permissions require the Pro plan. Upgrade to customize staff access.',
+      );
+    }
+    final profile = ref.read(profileProvider).value;
+    if (profile?.businessId == null) return;
+
+    final client = ref.read(supabaseClientProvider);
+    try {
+      final row =
+          await client
+              .from('business_configs')
+              .select('role_permissions')
+              .eq('business_id', profile!.businessId!)
+              .maybeSingle();
+
+      final raw = Map<String, dynamic>.from(
+        (row?['role_permissions'] as Map<String, dynamic>?) ?? {},
+      );
+
+      final existing =
+          raw[role] is Map
+              ? Map<String, dynamic>.from(raw[role] as Map)
+              : <String, dynamic>{};
+
+      existing[key] = !(existing[key] as bool? ?? false);
+      raw[role] = existing;
+
+      await client
+          .from('business_configs')
+          .update({'role_permissions': raw})
+          .eq('business_id', profile.businessId!);
+
+      ref.invalidateSelf();
+    } catch (e) {
+      debugPrint('[RolePermissions] capability save failed: $e');
+      rethrow;
+    }
+  }
+
+  /// Returns a capability value for the active staff's role.
+  /// Owner always returns the permissive default.
+  /// Falls back to [defaultValue] if the key isn't in the JSONB.
+  T capability<T>(String role, String key, T defaultValue) {
+    if (role == 'owner') return defaultValue;
+    // Synchronous read from cached state isn't possible for raw JSONB —
+    // use activeRoleCapabilitiesProvider instead for reactive reads.
+    return defaultValue;
+  }
+
+  // Use ref.watch(rolePermissionsProvider) directly in widgets for reactivity.
+  // This helper is for one-off imperative checks only.
+  bool hasTab(String role, String tab) {
+    if (role == 'owner') return true;
+    final perms = state.value ?? _defaults();
+    return perms[role]?.contains(tab) ?? false;
+  }
+
+  /// Returns capability flags for [role] from the already-cached JSONB,
+  /// avoiding a second Supabase query. Falls back to role defaults if the
+  /// capability sub-map isn't present (e.g. old config format).
+  RoleCapabilities capabilitiesFor(StaffRole role) {
+    if (role == StaffRole.owner) return RoleCapabilities.owner;
+    // _cachedRaw is set during build() — see below.
+    final roleData = _cachedRaw?[role.value];
+    if (roleData is Map<String, dynamic>) {
+      return RoleCapabilities.fromJson(roleData);
+    }
+    return RoleCapabilities.defaultFor(role);
+  }
+}
+
+final rolePermissionsProvider =
+    AsyncNotifierProvider<RolePermissionsNotifier, RolePermMap>(
+      RolePermissionsNotifier.new,
+    );
+
+// Correctly resolves tabs for whoever is actually logged in
+// ── Role capabilities (action-level) ─────────────────────────────────────────
+
+/// Fetches the full capability map for the active staff's role.
+/// Returns permissive defaults for owner, restrictive defaults on error.
+final activeRoleCapabilitiesProvider = FutureProvider<RoleCapabilities>((
+  ref,
+) async {
+  final staff = ref.watch(activeStaffProvider);
+  if (staff == null) return RoleCapabilities.none;
+  if (staff.role == StaffRole.owner) return RoleCapabilities.owner;
+
+  // Derive from the already-loaded rolePermissionsProvider — no extra
+  // Supabase query needed. rolePermissionsProvider has already fetched
+  // business_configs; we just need the capability sub-map for this role.
+  await ref.watch(rolePermissionsProvider.future);
+
+  // rolePermissionsProvider stores screen-level tabs, not capability flags.
+  // Capability flags live in the same JSONB under the role key but are a
+  // separate sub-map. Read them from the notifier's cached raw state so we
+  // avoid a second network call entirely.
+  final notifier = ref.read(rolePermissionsProvider.notifier);
+  return notifier.capabilitiesFor(staff.role);
+});
+
+class RoleCapabilities {
+  final bool canVoidItem;
+  final bool canVoidOrder;
+  final bool canApplyDiscount;
+  final bool canIssueRefund;
+  final bool requiresManagerForDiscount;
+  final int maxDiscountPercent;
+
+  const RoleCapabilities({
+    required this.canVoidItem,
+    required this.canVoidOrder,
+    required this.canApplyDiscount,
+    required this.canIssueRefund,
+    required this.requiresManagerForDiscount,
+    required this.maxDiscountPercent,
+  });
+
+  factory RoleCapabilities.fromJson(Map<String, dynamic> json) =>
+      RoleCapabilities(
+        canVoidItem: json['can_void_item'] as bool? ?? false,
+        canVoidOrder: json['can_void_order'] as bool? ?? false,
+        canApplyDiscount: json['can_apply_discount'] as bool? ?? false,
+        canIssueRefund: json['can_issue_refund'] as bool? ?? false,
+        requiresManagerForDiscount:
+            json['requires_manager_for_discount'] as bool? ?? true,
+        maxDiscountPercent:
+            (json['max_discount_percent'] as num?)?.toInt() ?? 0,
+      );
+
+  /// Maps a raw JSONB capability key (e.g. 'can_void_item') to its typed
+  /// field. Used by the settings UI to read/render an arbitrary capability
+  /// by its string key without exposing the JSONB shape to the widget.
+  bool valueFor(String key) => switch (key) {
+    'can_void_item' => canVoidItem,
+    'can_void_order' => canVoidOrder,
+    'can_apply_discount' => canApplyDiscount,
+    'can_issue_refund' => canIssueRefund,
+    _ => false,
+  };
+
+  static const owner = RoleCapabilities(
+    canVoidItem: true,
+    canVoidOrder: true,
+    canApplyDiscount: true,
+    canIssueRefund: true,
+    requiresManagerForDiscount: false,
+    maxDiscountPercent: 100,
+  );
+
+  static const none = RoleCapabilities(
+    canVoidItem: false,
+    canVoidOrder: false,
+    canApplyDiscount: false,
+    canIssueRefund: false,
+    requiresManagerForDiscount: true,
+    maxDiscountPercent: 0,
+  );
+
+  static RoleCapabilities defaultFor(StaffRole role) => switch (role) {
+    StaffRole.manager => const RoleCapabilities(
+      canVoidItem: true,
+      canVoidOrder: true,
+      canApplyDiscount: true,
+      canIssueRefund: true,
+      requiresManagerForDiscount: false,
+      maxDiscountPercent: 50,
+    ),
+    StaffRole.cashier => const RoleCapabilities(
+      canVoidItem: false,
+      canVoidOrder: false,
+      canApplyDiscount: true,
+      canIssueRefund: false,
+      requiresManagerForDiscount: true,
+      maxDiscountPercent: 10,
+    ),
+    _ => none,
+  };
+}
+
+final activeStaffTabsProvider = Provider<Set<String>>((ref) {
+  final staff = ref.watch(activeStaffProvider);
+  debugPrint('[Tabs] activeStaff: ${staff?.name} role: ${staff?.role.value}');
+  if (staff == null) return {};
+  if (staff.role == StaffRole.owner) return kAllTabs.toSet();
+
+  final permsAsync = ref.watch(rolePermissionsProvider);
+  debugPrint('[Tabs] permsAsync state: $permsAsync');
+
+  if (permsAsync.isLoading) {
+    // Fall back to defaults while loading so sidebar isn't blank
+    final staff2 = ref.read(activeStaffProvider);
+    final defaults = kDefaultPermissions.map(
+      (r, tabs) => MapEntry(r, Set<String>.from(tabs)),
+    );
+    return defaults[staff2?.role.value] ?? {};
+  }
+
+  final perms =
+      permsAsync.value ??
+      kDefaultPermissions.map((r, tabs) => MapEntry(r, Set<String>.from(tabs)));
+
+  final tabs = perms[staff.role.value] ?? {};
+  debugPrint('[Tabs] tabs for ${staff.role.value}: $tabs');
+  return tabs;
+});
+
+
+===== lib/features/auth/manager_override_dialog.dart =====
+
+// lib/features/auth/manager_override_dialog.dart
+//
+// Reusable manager/owner PIN override dialog.
+// Shows a PIN pad and verifies against any staff member with
+// role >= manager. Returns the authorised StaffMember or null.
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/services/pin_throttle.dart';
+
+import '../../core/models/staff.dart';
+import '../../core/services/audit_service.dart';
+import '../../core/providers/staff_provider.dart';
+import '../../core/services/local_db_service.dart';
+import '../../shared/widgets/app_colors.dart';
+import '../../features/auth/auth_provider.dart';
+
+/// Call this wherever a manager override is needed.
+/// Returns the [StaffMember] who approved, or null if cancelled/denied.
+///
+/// [action] — short description shown in the dialog header, e.g. "Apply Discount"
+Future<StaffMember?> requireManagerOverride({
+  required BuildContext context,
+  required WidgetRef ref,
+  String action = 'Authorise Action',
+}) {
+  return showDialog<StaffMember>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _ManagerOverrideDialog(action: action, widgetRef: ref),
+  );
+}
+
+class _ManagerOverrideDialog extends ConsumerStatefulWidget {
+  final String action;
+  final WidgetRef widgetRef;
+
+  const _ManagerOverrideDialog({required this.action, required this.widgetRef});
+
+  @override
+  ConsumerState<_ManagerOverrideDialog> createState() =>
+      _ManagerOverrideDialogState();
+}
+
+class _ManagerOverrideDialogState
+    extends ConsumerState<_ManagerOverrideDialog> {
+  String _pin = '';
+  String? _error;
+  bool _checking = false;
+
+  void _onKey(String key) {
+    if (_pin.length >= 6) return;
+    setState(() {
+      _pin += key;
+      _error = null;
+    });
+  }
+
+  void _onDelete() {
+    if (_pin.isEmpty) return;
+    setState(() {
+      _pin = _pin.substring(0, _pin.length - 1);
+      _error = null;
+    });
+  }
+
+  Future<void> _verify() async {
+    if (_pin.length < 4) return;
+    final throttle = PinThrottle();
+    final locked = await throttle.remainingLock('override');
+    if (!mounted) return;
+    if (locked != null) {
+      HapticFeedback.heavyImpact();
+      setState(() {
+        _pin = '';
+        _error = PinThrottle.lockMessage(locked);
+      });
+      return;
+    }
+    setState(() => _checking = true);
+
+    // Find a manager or owner whose PIN matches
+    StaffMember? match;
+
+    final local = ref.read(localDbServiceProvider);
+    final staffAsync = ref.read(staffListProvider);
+    final staffList = staffAsync.asData?.value ?? [];
+
+    // Try in-memory list first (works online and offline)
+    try {
+      match = staffList.firstWhere(
+        (s) =>
+            (s.role == StaffRole.owner || s.role == StaffRole.manager) &&
+            s.checkPin(_pin),
+      );
+    } catch (_) {
+      match = null;
+    }
+
+    // Fallback: local DB (covers edge case where staffList not loaded)
+    if (match == null) {
+      final businessId = ref.read(profileProvider).asData?.value?.businessId;
+      if (businessId != null) {
+        final allLocal = await local.getStaff(businessId);
+        try {
+          match = allLocal.firstWhere(
+            (s) =>
+                (s.role == StaffRole.owner || s.role == StaffRole.manager) &&
+                s.checkPin(_pin),
+          );
+        } catch (_) {
+          match = null;
+        }
+      }
+    }
+
+    if (!mounted) return;
+
+    if (match != null) {
+      await throttle.recordSuccess('override');
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      // Audit the override approval
+      await ref
+          .read(auditServiceProvider)
+          .log(
+            actionType: AuditAction.managerOverride,
+            description: 'Manager override approved for: ${widget.action}',
+            authorisedBy: match,
+            metadata: {'action': widget.action},
+          );
+      if (mounted) Navigator.of(context).pop(match);
+    } else {
+      final lock = await throttle.recordFailure('override');
+      if (!mounted) return;
+      HapticFeedback.heavyImpact();
+      setState(() {
+        _pin = '';
+        _error =
+            lock != null
+                ? PinThrottle.lockMessage(lock)
+                : 'Incorrect PIN or insufficient role.';
+        _checking = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+      child: Container(
+        width: 360,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1A1A2E),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.6),
+              blurRadius: 40,
+              offset: const Offset(0, 16),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // ── Header ───────────────────────────────────────────────
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 18, 14, 18),
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: Color(0xFF2A2A3E))),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppColors.warning.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppColors.warning.withValues(alpha: 0.3),
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.admin_panel_settings_outlined,
+                      color: AppColors.warning,
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Manager Override',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          widget.action,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.45),
+                            fontSize: 11,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: _checking ? null : () => Navigator.of(context).pop(),
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        Icons.close,
+                        color: Colors.white.withValues(alpha: 0.4),
+                        size: 16,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // ── Body ─────────────────────────────────────────────────
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+              child: Column(
+                children: [
+                  Text(
+                    'Enter Manager or Owner PIN',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // PIN dots
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(6, (i) {
+                      final filled = i < _pin.length;
+                      return Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 5),
+                        width: 14,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color:
+                              filled
+                                  ? (_error != null
+                                      ? AppColors.danger
+                                      : AppColors.warning)
+                                  : Colors.white.withValues(alpha: 0.12),
+                          border: Border.all(
+                            color:
+                                filled
+                                    ? Colors.transparent
+                                    : Colors.white.withValues(alpha: 0.2),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: AppColors.danger,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+
+                  const SizedBox(height: 18),
+
+                  // Numpad — reuse same layout as void dialog
+                  _buildNumpad(),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNumpad() {
+    final keys = [
+      ['1', '2', '3'],
+      ['4', '5', '6'],
+      ['7', '8', '9'],
+    ];
+
+    return Column(
+      children: [
+        ...keys.map(
+          (row) => Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children:
+                  row
+                      .map(
+                        (k) => _PinKey(
+                          label: k,
+                          onTap: _checking ? null : () => _onKey(k),
+                        ),
+                      )
+                      .toList(),
+            ),
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _PinKey(
+              label: '⌫',
+              onTap: _checking ? null : _onDelete,
+              secondary: true,
+            ),
+            _PinKey(label: '0', onTap: _checking ? null : () => _onKey('0')),
+            _PinKey(
+              label: _checking ? '…' : '✓',
+              onTap: (_pin.length >= 4 && !_checking) ? _verify : null,
+              primary: true,
+              disabled: _pin.length < 4 || _checking,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _PinKey extends StatelessWidget {
+  final String label;
+  final VoidCallback? onTap;
+  final bool secondary;
+  final bool primary;
+  final bool disabled;
+
+  const _PinKey({
+    required this.label,
+    required this.onTap,
+    this.secondary = false,
+    this.primary = false,
+    this.disabled = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Color bg;
+    Color fg;
+    if (disabled || onTap == null) {
+      bg = Colors.white.withValues(alpha: 0.04);
+      fg = Colors.white.withValues(alpha: 0.2);
+    } else if (primary) {
+      bg = AppColors.warning.withValues(alpha: 0.15);
+      fg = AppColors.warning;
+    } else if (secondary) {
+      bg = Colors.white.withValues(alpha: 0.06);
+      fg = Colors.white.withValues(alpha: 0.5);
+    } else {
+      bg = Colors.white.withValues(alpha: 0.07);
+      fg = Colors.white;
+    }
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 72,
+        height: 52,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              color: fg,
+              fontSize: label.length == 1 ? 20 : 16,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+===== lib/features/settings/settings_screen.dart =====
+
+// lib/features/settings/settings_screen.dart
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../core/config/store_build_flag.dart';
+
+import '../../core/models/business.dart' show SubscriptionPlan;
+
+import '../../core/models/staff.dart';
+import '../../core/providers/staff_provider.dart';
+import '../../core/services/feature_manager.dart';
+import '../../features/auth/auth_provider.dart';
+import '../../core/providers/cart_provider.dart';
+import '../../features/auth/pin_lock_overlay.dart';
+import '../../main.dart';
+import '../../shared/widgets/app_colors.dart';
+
+import 'widgets/general_settings_section.dart';
+import 'widgets/kitchen_sound_section.dart';
+import 'widgets/lan_settings_section.dart';
+import 'widgets/printer_settings_section.dart';
+import 'widgets/staff_settings_section.dart'
+    show StaffSettingsSection, OwnerPinSection;
+import 'widgets/sync_issues_section.dart';
+import 'widgets/table_settings_section.dart';
+
+class SettingsScreen extends ConsumerWidget {
+  final FeatureManager featureManager;
+  const SettingsScreen({super.key, required this.featureManager});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final deviceRole = ref.watch(deviceRoleProvider);
+    final isKitchenDevice = deviceRole == DeviceRole.kitchen;
+
+    // Kitchen STAFF (on any device): only what the kitchen needs.
+    // No device-role change and no account logout here.
+    if (ref.watch(activeStaffProvider)?.role == StaffRole.kitchen) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF4F5F7),
+        appBar: _appBar(),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (isKitchenDevice) ...[
+              _SectionCard(child: const LanSettingsSection()),
+              const SizedBox(height: 16),
+            ],
+            _SectionCard(child: const KitchenSoundSection()),
+            const SizedBox(height: 16),
+            _SectionCard(child: const PrinterSettingsSection()),
+            const SizedBox(height: 32),
+          ],
+        ),
+      );
+    }
+
+    // Kitchen device only needs LAN + printer setup
+    if (isKitchenDevice) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF4F5F7),
+        appBar: _appBar(),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _SectionCard(child: const LanSettingsSection()),
+            const SizedBox(height: 16),
+            _SectionCard(child: const KitchenSoundSection()),
+            const SizedBox(height: 16),
+            _SectionCard(child: const PrinterSettingsSection()),
+            const SizedBox(height: 16),
+            _SectionCard(child: _ChangeRoleSection()),
+            const SizedBox(height: 16),
+            _LogoutSection(),
+            const SizedBox(height: 32),
+          ],
+        ),
+      );
+    }
+
+    // POS device — load profile to determine staff role
+    final profileAsync = ref.watch(profileProvider);
+
+    return profileAsync.when(
+      loading:
+          () =>
+              const Scaffold(body: Center(child: CircularProgressIndicator())),
+      error: (e, _) => Scaffold(body: Center(child: Text('Error: $e'))),
+      data: (profile) {
+        final business = profile?.business;
+        if (business == null) {
+          return const Scaffold(body: Center(child: Text('No business found')));
+        }
+
+        final isRestaurant = business.businessType.isRestaurant;
+        final activeStaff = ref.watch(activeStaffProvider);
+        final staffRole = activeStaff?.role;
+        final isOwner = staffRole == StaffRole.owner;
+        final isManager = staffRole == StaffRole.manager || isOwner;
+
+        return Scaffold(
+          backgroundColor: const Color(0xFFF4F5F7),
+          appBar: _appBar(),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              // ── General — all POS roles ───────────────────────────────
+              GeneralSettingsSection(business: business),
+
+              // ── LAN — restaurant only ─────────────────────────────────
+              if (isRestaurant) ...[
+                const SizedBox(height: 16),
+                _SectionCard(child: const LanSettingsSection()),
+              ],
+
+              if (isRestaurant && isManager) ...[
+                const SizedBox(height: 16),
+                _SectionCard(child: const TableSettingsSection()),
+              ],
+
+              // ── Printer — all POS roles ───────────────────────────────
+              const SizedBox(height: 16),
+              _SectionCard(child: const PrinterSettingsSection()),
+
+              // ── PIN change — owners only ──────────────────────────────
+              if (isOwner) ...[
+                const SizedBox(height: 16),
+                _SectionCard(child: const OwnerPinSection()),
+              ],
+
+              // ── Staff management — owners only ────────────────────────
+              if (isOwner) ...[
+                const SizedBox(height: 16),
+                _SectionCard(child: const StaffSettingsSection()),
+              ],
+
+              // ── Sync issues — managers+ only, POS device only ─────────
+              if (isManager) ...[
+                const SizedBox(height: 16),
+                _SectionCard(child: const SyncIssuesSection()),
+              ],
+
+              // ── Subscription — owners only ────────────────────────────
+              if (isOwner) ...[
+                const SizedBox(height: 16),
+                const _SubscriptionSection(),
+              ],
+
+              // ── Device role — always at the bottom ───────────────────
+              const SizedBox(height: 16),
+              _SectionCard(child: _ChangeRoleSection()),
+
+              // ── Logout ────────────────────────────────────────────────
+              const SizedBox(height: 16),
+              _LogoutSection(),
+
+              const SizedBox(height: 32),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  PreferredSizeWidget _appBar() {
+    return AppBar(
+      title: const Text(
+        'Settings',
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      backgroundColor: Colors.white,
+      elevation: 0,
+      surfaceTintColor: Colors.transparent,
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(1),
+        child: Divider(height: 1, color: AppColors.divider),
+      ),
+    );
+  }
+}
+
+// ── Change device role section ────────────────────────────────────────────────
+
+class _ChangeRoleSection extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final currentRole = ref.watch(deviceRoleProvider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(
+              Icons.devices_rounded,
+              size: 15,
+              color: AppColors.primary,
+            ),
+            const SizedBox(width: 6),
+            const Text(
+              'DEVICE ROLE',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textSecondary,
+                letterSpacing: 0.3,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.divider),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                Icon(
+                  currentRole == DeviceRole.pos
+                      ? Icons.point_of_sale_rounded
+                      : Icons.kitchen_rounded,
+                  size: 20,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        currentRole == DeviceRole.pos
+                            ? 'POS / Cashier'
+                            : 'Kitchen Display',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      const Text(
+                        'Tap to change this device\'s role',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _confirmRoleChange(context, ref),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.red.shade600,
+                  ),
+                  child: const Text('Change', style: TextStyle(fontSize: 13)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _confirmRoleChange(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            title: const Text('Change device role?'),
+            content: const Text(
+              'This will restart the app setup. You will need to choose POS or Kitchen again.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.red.shade600,
+                ),
+                child: const Text('Change role'),
+              ),
+            ],
+          ),
+    );
+
+    if (confirmed != true) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('device_role');
+
+    if (context.mounted) {
+      Navigator.pushNamedAndRemoveUntil(context, '/role-select', (_) => false);
+    }
+  }
+}
+
+// ── Logout section ────────────────────────────────────────────────────────────
+
+class _LogoutSection extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.red.shade100),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () async {
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder:
+                (ctx) => AlertDialog(
+                  title: const Text('Log out?'),
+                  content: const Text(
+                    'You will be returned to the login screen.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      style: TextButton.styleFrom(foregroundColor: Colors.red),
+                      child: const Text('Log out'),
+                    ),
+                  ],
+                ),
+          );
+          if (confirmed != true) return;
+
+          ref.read(cartProvider.notifier).clear();
+          ref.read(activeStaffProvider.notifier).logout();
+          ref.read(appLockedProvider.notifier).state = true;
+
+          try {
+            await ref.read(authServiceProvider).logout();
+          } catch (e) {
+            debugPrint('[Settings logout] error: $e');
+            if (context.mounted) {
+              Navigator.pushNamedAndRemoveUntil(
+                context,
+                '/login',
+                (_) => false,
+              );
+            }
+          }
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  Icons.logout_rounded,
+                  size: 18,
+                  color: Colors.red.shade600,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Log out',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.red.shade600,
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: Colors.red.shade300,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Subscription section ──────────────────────────────────────────────────────
+//
+// Rewritten for the starter/growth/pro model (2026-09). The previous
+// version assumed a single-tier Basic/Premium/Enterprise trial: it only
+// showed an upgrade CTA when `!plan.isPaid`, which meant Starter and
+// Growth — both paid tiers with a real plan above them — never showed
+// any way to upgrade at all. There's still no self-serve payment
+// integration (Phase 8 is manual-payments-only), so "upgrade" opens a
+// contact dialog (call/SMS/email) with the business id and current plan
+// pre-filled, rather than a stubbed "coming soon" snackbar.
+
+const _upgradePhone = '09065790889';
+const _upgradeEmail = 'noblezaravenblair@gmail.com';
+
+// What each plan unlocks beyond the one below it — shown under "Upgrade
+// to X includes" so the CTA is specific to the business's actual next
+// step, not a generic Pro feature list.
+const _growthIncludes = [
+  'Up to 3 terminals',
+  'Unlimited staff',
+  'Unlimited active promos',
+  'Reports & Excel export',
+  '1 kitchen station',
+  'Up to 6 tables / 1 room',
+];
+const _proIncludes = [
+  'Unlimited terminals',
+  'Unlimited tables & rooms',
+  'Multi-station kitchen',
+  'Custom role permissions',
+];
+
+class _SubscriptionSection extends ConsumerWidget {
+  const _SubscriptionSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final fm = ref.watch(featureManagerProvider);
+    final plan = fm.currentPlan;
+    final isOnTrial = fm.isOnActiveTrial;
+    final trialExpired = !plan.isPaid && !isOnTrial;
+    final daysLeft = fm.trialDaysLeft;
+
+    final Color statusColor;
+    final String statusLabel;
+    final String statusSub;
+
+    if (isOnTrial) {
+      statusColor =
+          daysLeft <= 2 ? Colors.orange.shade700 : Colors.blue.shade700;
+      statusLabel = '${plan.displayName} Trial';
+      statusSub =
+          daysLeft == 0
+              ? 'Expires today'
+              : '$daysLeft day${daysLeft == 1 ? '' : 's'} remaining';
+    } else if (plan.isPaid) {
+      statusColor = Colors.green.shade600;
+      statusLabel = plan.displayName;
+      statusSub = 'Full access active';
+    } else {
+      statusColor = AppColors.textSecondary;
+      statusLabel = '${plan.displayName} — Trial Ended';
+      statusSub = 'Contact us to reactivate';
+    }
+
+    // Plans are Starter → Growth → Pro. Pro has nothing above it.
+    final nextPlanLabel =
+        kStoreBuild
+            ? null
+            : switch (plan) {
+              SubscriptionPlan.starter => 'Growth',
+              SubscriptionPlan.growth => 'Pro',
+              SubscriptionPlan.pro => null,
+            };
+    final nextPlanIncludes = switch (plan) {
+      SubscriptionPlan.starter => _growthIncludes,
+      SubscriptionPlan.growth => _proIncludes,
+      SubscriptionPlan.pro => const <String>[],
+    };
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.workspace_premium_rounded,
+                size: 15,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 6),
+              const Text(
+                'SUBSCRIPTION',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textSecondary,
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  trialExpired
+                      ? Icons.lock_outline_rounded
+                      : isOnTrial
+                      ? Icons.hourglass_top_rounded
+                      : Icons.verified_rounded,
+                  size: 20,
+                  color: statusColor,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      statusLabel,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: statusColor,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      statusSub,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (kStoreBuild) ...[
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.support_agent_rounded, size: 16),
+                label: const Text('Contact support'),
+                onPressed:
+                    () => _showContactDialog(
+                      context,
+                      ref,
+                      currentPlan: plan.displayName,
+                      targetPlan: plan.displayName,
+                    ),
+              ),
+            ),
+          ],
+          // Show an upgrade path whenever there's a plan above the current
+          // one — regardless of paid/trial/expired status. Pro has none.
+          if (nextPlanLabel != null) ...[
+            const SizedBox(height: 16),
+            const Divider(height: 1),
+            const SizedBox(height: 14),
+            Text(
+              'Upgrade to $nextPlanLabel includes',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...nextPlanIncludes.map(
+              (f) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.check_circle_outline_rounded,
+                      size: 14,
+                      color: Colors.green.shade600,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        f,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed:
+                    () => _showContactDialog(
+                      context,
+                      ref,
+                      currentPlan: plan.displayName,
+                      targetPlan: nextPlanLabel,
+                    ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: Text(
+                  trialExpired
+                      ? 'Contact Us to Reactivate'
+                      : 'Upgrade to $nextPlanLabel',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _showContactDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    required String currentPlan,
+    required String targetPlan,
+  }) {
+    final business = ref.read(profileProvider).asData?.value?.business;
+    final businessName = business?.name ?? 'your business';
+    final businessId = business?.id ?? '';
+
+    showDialog(
+      context: context,
+      builder:
+          (_) => _ContactUpgradeDialog(
+            businessName: businessName,
+            businessId: businessId,
+            currentPlan: currentPlan,
+            targetPlan: targetPlan,
+          ),
+    );
+  }
+}
+
+class _ContactUpgradeDialog extends StatelessWidget {
+  final String businessName;
+  final String businessId;
+  final String currentPlan;
+  final String targetPlan;
+
+  const _ContactUpgradeDialog({
+    required this.businessName,
+    required this.businessId,
+    required this.currentPlan,
+    required this.targetPlan,
+  });
+
+  String get _message =>
+      'Hi, I\'d like to upgrade "$businessName" from $currentPlan to '
+      '$targetPlan.\nBusiness ID: $businessId';
+
+  Future<void> _launch(BuildContext context, Uri uri) async {
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not open ${uri.scheme}')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(kStoreBuild ? 'Contact support' : 'Upgrade to $targetPlan'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            kStoreBuild
+                ? 'Reach out to our support team about "$businessName".'
+                : 'We don\'t have automatic billing yet — reach out and we\'ll '
+                    'get "$businessName" upgraded manually.',
+            style: const TextStyle(
+              fontSize: 13,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 16),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.call_rounded, color: AppColors.primary),
+            title: const Text(
+              'Call or text',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: const Text(_upgradePhone),
+            onTap:
+                () => _launch(context, Uri(scheme: 'tel', path: _upgradePhone)),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.email_outlined, color: AppColors.primary),
+            title: const Text(
+              'Email',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            subtitle: const Text(_upgradeEmail),
+            onTap:
+                () => _launch(
+                  context,
+                  Uri(
+                    scheme: 'mailto',
+                    path: _upgradeEmail,
+                    query:
+                        'subject=${Uri.encodeComponent('Upgrade request — $businessName')}'
+                        '&body=${Uri.encodeComponent(_message)}',
+                  ),
+                ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SectionCard extends StatelessWidget {
+  final Widget child;
+  const _SectionCard({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.divider),
+      ),
+      child: child,
+    );
+  }
+}
+
+
+===== lib/features/settings/widgets/table_settings_section.dart =====
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../tables/table_provider.dart';
+import '../../tables/floor_plan_view.dart';
+import '../../../core/models/staff.dart';
+import '../../../core/providers/staff_provider.dart';
+import '../../../features/auth/auth_provider.dart';
+import '../../../shared/widgets/app_colors.dart';
+
+class TableSettingsSection extends ConsumerStatefulWidget {
+  const TableSettingsSection({super.key});
+
+  @override
+  ConsumerState<TableSettingsSection> createState() =>
+      _TableSettingsSectionState();
+}
+
+class _TableSettingsSectionState extends ConsumerState<TableSettingsSection> {
+  final _nameController = TextEditingController();
+  bool _adding = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addTable() async {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) return;
+
+    final tables = ref.read(tableProvider).tables;
+    final duplicate = tables.any(
+      (t) => t.name.toLowerCase() == name.toLowerCase(),
+    );
+    if (duplicate) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('"$name" already exists')));
+      return;
+    }
+
+    setState(() => _adding = true);
+    try {
+      final businessId = ref.read(profileProvider).asData?.value?.businessId;
+      if (businessId == null) return;
+
+      final client = ref.read(supabaseClientProvider);
+      await client.from('restaurant_tables').insert({
+        'business_id': businessId,
+        'table_number': name,
+        'is_active': true,
+        'is_occupied': false,
+      });
+
+      _nameController.clear();
+      await ref.read(tableProvider.notifier).refresh();
+    } catch (e) {
+      if (mounted) {
+        final dup = e.toString().contains('23505');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              dup ? '"$name" already exists' : 'Could not add table: $e',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _adding = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tableState = ref.watch(tableProvider);
+    final tables = tableState.tables;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Header
+        Row(
+          children: [
+            const Icon(
+              Icons.table_restaurant_outlined,
+              size: 18,
+              color: AppColors.primary,
+            ),
+            const SizedBox(width: 8),
+            const Text(
+              'Tables',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '· ${tables.length} total',
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // Add table input
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.divider),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Add table',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _nameController,
+                      decoration: InputDecoration(
+                        hintText: 'e.g. 1, Table 1, Bar, VIP',
+                        hintStyle: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textSecondary,
+                        ),
+                        filled: true,
+                        fillColor: Colors.white,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.divider),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.divider),
+                        ),
+                      ),
+                      style: const TextStyle(fontSize: 13),
+                      onSubmitted: (_) => _addTable(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: _adding ? null : _addTable,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      elevation: 0,
+                    ),
+                    child:
+                        _adding
+                            ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                            : const Text(
+                              'Add',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Edit layout button
+        if (tableState.tables.isNotEmpty)
+          OutlinedButton.icon(
+            onPressed:
+                () => showDialog(
+                  context: context,
+                  builder:
+                      (_) => Dialog(
+                        insetPadding: const EdgeInsets.all(16),
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: 600,
+                          child: Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  16,
+                                  16,
+                                  8,
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Text(
+                                      'Edit Floor Plan',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    IconButton(
+                                      icon: const Icon(Icons.close),
+                                      onPressed: () => Navigator.pop(context),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Expanded(
+                                child: FloorPlanView(editMode: true),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                ),
+            icon: const Icon(Icons.edit_location_outlined, size: 16),
+            label: const Text('Edit Floor Plan'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.primary,
+              side: BorderSide(color: AppColors.primary.withValues(alpha: 0.4)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ),
+
+        const SizedBox(height: 12),
+
+        // Table chips
+        if (tableState.isLoading)
+          const Center(child: CircularProgressIndicator())
+        else if (tables.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              'No tables yet.',
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+          )
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: tables.map((t) => _TableChip(table: t)).toList(),
+          ),
+      ],
+    );
+  }
+}
+
+class _TableChip extends ConsumerWidget {
+  final TableEntry table;
+  const _TableChip({required this.table});
+
+  /// Hiding a table is limited to owners and managers.
+  bool _canHideTables(StaffRole? role) =>
+      role == StaffRole.owner || role == StaffRole.manager;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isOccupied = table.status == TableStatus.occupied;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color:
+            isOccupied
+                ? AppColors.danger.withValues(alpha: 0.08)
+                : AppColors.surface,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color:
+              isOccupied
+                  ? AppColors.danger.withValues(alpha: 0.3)
+                  : AppColors.divider,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            table.name,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: isOccupied ? AppColors.danger : AppColors.textPrimary,
+            ),
+          ),
+          if (!isOccupied &&
+              table.uuid != null &&
+              _canHideTables(ref.read(activeStaffProvider)?.role)) ...[
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: () async {
+                if (!_canHideTables(ref.read(activeStaffProvider)?.role)) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Only an owner or manager can hide tables.',
+                      ),
+                    ),
+                  );
+                  return;
+                }
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder:
+                      (_) => AlertDialog(
+                        title: const Text('Hide table?'),
+                        content: Text(
+                          '"${table.name}" will be hidden from the table '
+                          'list. Past orders are not affected.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text('Cancel'),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text(
+                              'Hide',
+                              style: TextStyle(color: AppColors.danger),
+                            ),
+                          ),
+                        ],
+                      ),
+                );
+                if (confirm == true && table.uuid != null) {
+                  final error = await ref
+                      .read(tableProvider.notifier)
+                      .deleteTable(table.uuid!);
+                  if (error != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(error),
+                        backgroundColor: AppColors.danger,
+                      ),
+                    );
+                  }
+                }
+              },
+              child: const Icon(
+                Icons.close,
+                size: 13,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+
+===== lib/core/utils/money.dart =====
+
+// lib/core/utils/money.dart
+//
+// Integer-centavo money. All Samgyup amounts use this type; never convert to
+// double for arithmetic. (Existing order/payment tables still use numeric
+// pesos, so bridge only at the edge with Money.parse / toPesosString.)
+
+class Money implements Comparable<Money> {
+  final int centavos;
+  const Money(this.centavos);
+
+  static const Money zero = Money(0);
+
+  factory Money.fromPesos(double pesos) => Money((pesos * 100).round());
+  double toPesos() => centavos / 100;
+
+  /// Parses "1234", "1,234.5", "1234.50", "-12.05". More than 2 decimal
+  /// places is rejected rather than rounded.
+  factory Money.parse(String input) {
+    var t = input.trim().replaceAll(',', '');
+    if (!RegExp(r'^-?\d+(\.\d{1,2})?$').hasMatch(t)) {
+      throw FormatException('Invalid money amount: "$input"');
+    }
+    final neg = t.startsWith('-');
+    if (neg) t = t.substring(1);
+    final parts = t.split('.');
+    final whole = int.parse(parts[0]);
+    final frac = parts.length == 2 ? int.parse(parts[1].padRight(2, '0')) : 0;
+    final c = whole * 100 + frac;
+    return Money(neg ? -c : c);
+  }
+
+  Money operator +(Money o) => Money(centavos + o.centavos);
+  Money operator -(Money o) => Money(centavos - o.centavos);
+  Money times(int quantity) => Money(centavos * quantity);
+
+  bool get isNegative => centavos < 0;
+  bool get isZero => centavos == 0;
+
+  String toPesosString() {
+    final a = centavos.abs();
+    final s = '${a ~/ 100}.${(a % 100).toString().padLeft(2, '0')}';
+    return centavos < 0 ? '-$s' : s;
+  }
+
+  @override
+  int compareTo(Money other) => centavos.compareTo(other.centavos);
+
+  @override
+  bool operator ==(Object other) => other is Money && other.centavos == centavos;
+
+  @override
+  int get hashCode => centavos.hashCode;
+
+  @override
+  String toString() => 'Money(${toPesosString()})';
+}
+
+
+===== lib/shared/widgets/app_colors.dart =====
+
+// lib/shared/widgets/app_colors.dart
+import 'package:flutter/material.dart';
+
+class AppColors {
+  AppColors._();
+
+  static const background = Color(0xFF1A1A2E);
+  static const sidebar = Color(0xFF16213E);
+  static const surface = Color(0xFFF8F9FA);
+  static const cardBg = Colors.white;
+
+  static const primary = Color(0xFF0F3460);
+  static const accent = Color(0xFFE94560);
+
+  static const textPrimary = Color(0xFF1A1A2E);
+  static const textSecondary = Color(0xFF6C757D);
+  static const textOnDark = Colors.white;
+
+  static const success = Color(0xFF28A745);
+  static const warning = Color(0xFFFFC107);
+  static const danger = Color(0xFFDC3545);
+  static const info = Color(0xFF17A2B8);
+
+  static const divider = Color(0xFFDEE2E6);
+  static const chipBorder = Color(0xFFCED4DA);
+
+  static const border = Color.fromARGB(255, 15, 5, 5);
+
+  // Status colors — matches order statuses
+  static Color statusColor(String status) => switch (status) {
+    'pending' => warning,
+    'preparing' => info,
+    'ready' => success,
+    _ => textSecondary,
+  };
+}
+
+
+===== lib/shared/widgets/app_button.dart =====
+
+// lib/shared/widgets/app_button.dart
+import 'package:flutter/material.dart';
+import 'app_colors.dart';
+
+enum AppButtonVariant { primary, danger, success, ghost }
+
+class AppButton extends StatelessWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final AppButtonVariant variant;
+  final IconData? icon;
+  final bool fullWidth;
+  final bool loading;
+
+  const AppButton({
+    super.key,
+    required this.label,
+    this.onPressed,
+    this.variant = AppButtonVariant.primary,
+    this.icon,
+    this.fullWidth = false,
+    this.loading = false,
+  });
+
+  Color get _bgColor => switch (variant) {
+    AppButtonVariant.primary => AppColors.primary,
+    AppButtonVariant.danger => AppColors.danger,
+    AppButtonVariant.success => AppColors.success,
+    AppButtonVariant.ghost => Colors.transparent,
+  };
+
+  Color get _fgColor =>
+      variant == AppButtonVariant.ghost
+          ? AppColors.textPrimary
+          : AppColors.textOnDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final child =
+        loading
+            ? SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2, color: _fgColor),
+            )
+            : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 18, color: _fgColor),
+                  const SizedBox(width: 6),
+                ],
+                Text(label, style: TextStyle(color: _fgColor)),
+              ],
+            );
+
+    final button = ElevatedButton(
+      onPressed: loading ? null : onPressed,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: _bgColor,
+        foregroundColor: _fgColor,
+        elevation: variant == AppButtonVariant.ghost ? 0 : 2,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side:
+              variant == AppButtonVariant.ghost
+                  ? const BorderSide(color: AppColors.chipBorder)
+                  : BorderSide.none,
+        ),
+      ),
+      child: child,
+    );
+
+    return fullWidth ? SizedBox(width: double.infinity, child: button) : button;
+  }
+}

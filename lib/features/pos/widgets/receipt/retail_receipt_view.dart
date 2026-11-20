@@ -52,7 +52,7 @@ List<Widget> _retailItemRows(dynamic item) {
             children: [
               Expanded(
                 child: Text(
-                  item.discountType.name == 'percentage'
+                  item.discountType.wire == 'percentage'
                       ? 'Discount ${item.discountAmount.toStringAsFixed(0)}%'
                       : 'Discount',
                   style: const TextStyle(

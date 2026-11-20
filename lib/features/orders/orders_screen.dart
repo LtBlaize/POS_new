@@ -1,5 +1,6 @@
 // lib/features/orders/orders_screen.dart
 import 'package:flutter/material.dart';
+import 'package:fluxpoint/features/auth/manager_override_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/order.dart';
 import '../../core/models/staff.dart';
@@ -111,7 +112,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
       body: Column(children: [
         AnimatedBuilder(
           animation: _tabs,
-          builder: (_, __) =>
+          builder: (_, _) =>
               (_restaurant && _tabs.index == 1)
                   ? const SizedBox.shrink()
                   : _buildDateBar(),
@@ -478,7 +479,7 @@ class _OrderCard extends ConsumerWidget {
   /// Void entire order — same condition plus order must have items.
   bool get _canVoidOrder =>
       order.status != OrderStatus.cancelled &&
-      (order.status != OrderStatus.completed || order.paidAt == null) &&
+      order.paidAt == null &&
       order.items.isNotEmpty;
 
   @override
@@ -805,10 +806,11 @@ class _OrderCard extends ConsumerWidget {
       final n = ref.read(tableProvider).tableNameForUuid(o.tableId!);
       return n != null ? 'Table $n' : 'Table';
     }
+    final restaurant = ref.read(featureManagerProvider).isRestaurantMode;
     return switch (o.orderType) {
-      OrderType.takeOut => 'Takeout',
+      OrderType.takeOut => restaurant ? 'Take out' : 'Takeout',
       OrderType.delivery => 'Delivery',
-      OrderType.walkIn => 'Walk-in',
+      OrderType.walkIn => restaurant ? 'Dine-in' : 'Walk-in',
     };
   }
 
@@ -990,6 +992,13 @@ class _VoidOrderButtonState extends ConsumerState<_VoidOrderButton> {
 
     if (confirmed != true || !mounted) return;
 
+    final approver = await requireManagerOverride(
+      context: context,
+      ref: ref,
+      action: 'Void Order #${widget.order.displayNumber}',
+    );
+    if (approver == null || !mounted) return;
+
     final reason =
         reasonController.text.trim().isEmpty
             ? 'Voided by staff'
@@ -1003,8 +1012,8 @@ class _VoidOrderButtonState extends ConsumerState<_VoidOrderButton> {
             orderId: widget.order.id,
             businessId: widget.businessId,
             reason: reason,
-            voidedByStaffId: widget.staffId,
-            voidedByStaffName: widget.staffName,
+            voidedByStaffId: approver.id,
+            voidedByStaffName: approver.name,
             items: widget.order.items,
           );
       await ref
@@ -1295,7 +1304,7 @@ class _ReceiptPreviewDialog extends StatelessWidget {
             ),
 
             // Receipt body
-            Padding(
+            Flexible(child: SingleChildScrollView(child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1345,7 +1354,7 @@ class _ReceiptPreviewDialog extends StatelessWidget {
                   const SizedBox(height: 8),
 
                   // Items
-                  ...order.items.map(
+                  ...order.items.where((i) => i.lineKind != 'refill').map(
                     (item) => Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Row(
@@ -1418,7 +1427,7 @@ class _ReceiptPreviewDialog extends StatelessWidget {
                   ],
                 ],
               ),
-            ),
+            ))),
 
             // Actions
             Padding(

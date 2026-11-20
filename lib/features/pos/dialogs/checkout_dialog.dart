@@ -265,6 +265,7 @@ class _CheckoutDialogState extends ConsumerState<CheckoutDialog> {
   }
 
   Future<void> _placeOrder({required bool payNow}) async {
+    if (_placing || _sendingToKitchen) return;
     final subtotal = _computeSubtotal();
     final items = ref.read(cartProvider);
 
@@ -1454,7 +1455,7 @@ class _NoTableBanner extends StatelessWidget {
           Icon(Icons.table_restaurant_outlined, size: 18, color: CheckoutTheme.onAmber),
           const SizedBox(width: 6),
           Text(
-            'No table selected — will be recorded as walk-in',
+            'No table selected — will be recorded as dine-in',
             style: TextStyle(fontSize: 14, color: CheckoutTheme.onAmber),
           ),
         ],
@@ -2007,6 +2008,7 @@ class _OrderTypeSelector extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(cartProvider);
     final current = ref.watch(cartProvider.notifier).orderType;
+    final restaurant = ref.watch(featureManagerProvider).isRestaurantMode;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2016,7 +2018,7 @@ class _OrderTypeSelector extends ConsumerWidget {
         Row(
           children: [
             _OrderTypeChip(
-              label: 'Walk-in',
+              label: restaurant ? 'Dine-in' : 'Walk-in',
               icon: Icons.storefront_outlined,
               selected: current == OrderType.walkIn,
               disabled: isBusy,
@@ -2027,7 +2029,7 @@ class _OrderTypeSelector extends ConsumerWidget {
             ),
             const SizedBox(width: 8),
             _OrderTypeChip(
-              label: 'Takeaway',
+              label: restaurant ? 'Take out' : 'Takeaway',
               icon: Icons.takeout_dining_outlined,
               selected: current == OrderType.takeOut,
               disabled: isBusy,
