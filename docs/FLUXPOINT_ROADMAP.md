@@ -9,7 +9,7 @@
 
 ## PROGRESS LOG (update after every fix)
 
-**Last updated:** 2026-11-25 (0.2 done)
+**Last updated:** 2026-11-25 (0.6 partial)
 
 | Task | Status | Date | Result / evidence |
 |---|---|---|---|
@@ -17,8 +17,11 @@
 | Check: `cron.job` (FP-057) | **DONE** | 2026-11-25 | Query returned no rows: no pg_cron job calls `summarize_and_cleanup()`. FP-057 is not running through cron. Still do not schedule it before Task 3.8 |
 | Supabase migration history repair | **DONE** | 2026-11-25 | Production history had no rows. Baseline `20261118080000` marked applied with `migration repair` (history row only, no SQL run). Dry run then listed only the new migration, so `db push` is now safe to use |
 | 0.2 Version and device stamping (FP-072) | **DONE** | 2026-11-25 | Migration `20261125090000_stamp_app_version_device.sql` applied (nullable `orders.app_version`, `orders.device_id`, `cashier_shifts.app_version`). `AppInfo` stamps orders on the online insert and the offline queue payload; the replay passes the payload through whole. Shifts are stamped in `_pushShift` (server copy only, no local column), so the column holds the build that last pushed the shift. Settings > General shows the version. `pubspec.yaml` is `1.0.1+2`. Verified on the test business: online order 1 and offline-test orders 2 and 3 all show `1.0.1+2` with the same `device_id`; the new shift (Maylet) shows `1.0.1+2`. Rows from before the patch stay null |
+| 0.6 Backups and restore drill (FP-057) | **PARTIAL** | 2026-11-25 | **Done:** `supabase db dump` (data only) taken from production and restored into a throwaway local Postgres 17 on top of the committed baseline plus the 0.2 migration. Counts match production: orders 1653, order_items 7120, cashier_shifts 208, void_order_items 96, businesses 13, 49 public tables; `sum(total_amount)` x100 = 71590904 on both. **Not done:** the Supabase dashboard backup schedule, plan and PITR status are not confirmed; the `auth` restore is untested (the drill loaded the public-only dump). Dump files are kept outside the repo in `%USERPROFILE%\fp_backups` |
 
 **Known limits of 0.1:** the dump covers the `public` schema only (no `auth` / `storage` schemas, Edge Function code, data, or `cron` rows). Edge Functions or an external scheduler could still call the retention function with the service role; check before closing FP-057.
+
+**Findings from the 0.6 restore drill:** (1) The committed baseline cannot replay on stock Postgres. It needs `pg_cron`, `supabase_vault`, a `supabase_realtime` publication, the `auth` schema and the `anon` / `authenticated` / `service_role` roles. Task 0.5 (staging) must use the Supabase local stack or the `supabase/postgres` image. (2) `supabase db dump --data-only` includes `auth` and `storage` data, so those dump files hold password hashes and tokens and must never be committed. (3) The CLI is project-local: run it as `npx --no-install supabase ...`, and use `--remote` (`--linked` is deprecated).
 
 **Working notes:** the repo has other uncommitted edits (checkout, samgyup and reports files). Commit or park them before a task touches the same files, so each fix stays in its own commit. On Windows PowerShell use `Get-ChildItem -Recurse` (not `Select-String -Recurse`) and absolute paths in .NET file calls (`Join-Path (Get-Location).Path ...`), because .NET resolves relative paths against the user profile, not the repo.
 
@@ -162,7 +165,7 @@ Phases 0 and 1 can overlap. Phases 2, 3 and 4 share code (shift tally, order mir
 | 0.3 | **Observability.** Add `FlutterError.onError`, `PlatformDispatcher.onError`, `runZonedGuarded`, a central `AppLogger`, a `kDebugMode` guard on `debugPrint` (253 calls), and a crash-reporting service. Replace the 90 `catch (_)` blocks over time, starting with money, sync and print paths | 210 | L | A deliberate test crash and a failed sync both appear in a dashboard |
 | 0.4 | **Make the tests test the app.** Rewrite `shift_tally_test` and `credit_fifo_test` to import production code (2 of 14 test files only test private copies). Extract pure functions for tax, totals, shift tally, FIFO credit and add tests for ShiftService, CheckoutService, OrderService, SyncQueueService, LanServerService. Add CI running `flutter analyze` and `flutter test` | 069, 143 | L | Money-math coverage exists and runs on every push |
 | 0.5 | **Staging.** A separate Supabase project with the restored schema, a test business and test devices, plus a seed script | - | M | Migrations and enforcement experiments run on staging first |
-| 0.6 | **Backups.** Confirm database backups and a restore drill before any destructive migration | 057 | S | A restore was done at least once |
+| 0.6 | **PARTIAL 2026-11-25 (restore drill passed; dashboard backups not yet confirmed).** **Backups.** Confirm database backups and a restore drill before any destructive migration | 057 | S | A restore was done at least once |
 
 ---
 
