@@ -119,7 +119,7 @@ class _PlanPickerScreenState extends ConsumerState<PlanPickerScreen> {
       debugPrint('[PlanPicker] completeRegistration error: $e');
       if (mounted) {
         setState(() {
-          _error = 'Could not complete setup. Please try again.';
+          _error = e is RegistrationException ? e.message : 'Could not complete setup. Please try again.';
           _isLoading = false;
         });
       }

@@ -403,76 +403,26 @@ class AuthService {
         }
       }
 
-      // 1. Business
-      debugPrint('[Auth] Inserting business...');
-      // Every plan is paid now (Starter/Growth/Pro) — all get the 7-day trial.
-      final businessId = _generateUuidV4();
-      // trial_started_at / trial_ends_at are intentionally NOT sent —
-      // they're now set unconditionally by a server-side trigger
-      // (trg_set_business_trial_defaults) so the client can never
-      // influence its own trial period.
-      await _client.from('businesses').insert({
-        'id': businessId,
-        'name': businessName,
-        'business_type': businessType,
-        'subscription_plan': selectedPlan,
-      });
-      debugPrint('[Auth] Business inserted: $businessId');
-
-      // 2. Profile
-      debugPrint('[Auth] Inserting profile...');
-      await _client.from('profiles').insert({
-        'id': userId,
-        'business_id': businessId,
-        'full_name': fullName,
-        'role': 'owner',
-      });
-      debugPrint('[Auth] Profile inserted.');
-
-      // 3. Owner as staff member — PIN is hashed, never stored as plain text
-      debugPrint('[Auth] Inserting owner staff member...');
+      // One server-side transaction (register_business): business, owner
+      // profile, owner staff row and config are created together or not at all.
+      // Trial dates are set by trg_set_business_trial_defaults.
       final pinResult = hashPin(ownerPin);
-      await _client.from('staff_members').insert({
-        'business_id': businessId,
-        'name': fullName,
-        'role': 'owner',
-        'pin_hash': pinResult.hash,
-        'pin_salt': pinResult.salt,
-        'is_active': true,
-      });
-      debugPrint('[Auth] Owner staff member inserted.');
-
-      // 4. Business config
-      debugPrint('[Auth] Inserting business_config...');
-      final rolePermissions =
-          businessType == 'restaurant'
-              ? {
-                'manager': [
-                  'pos',
-                  'orders',
-                  'kitchen',
-                  'inventory',
-                  'reports',
-                  'settings',
-                ],
-                'cashier': ['pos', 'orders', 'settings'],
-                'kitchen': ['kitchen'],
-              }
-              : {
-                'cashier': ['pos', 'orders', 'utang'],
-              };
-
-      await _client.from('business_configs').insert({
-        'business_id': businessId,
-        'tax_rate': 0.00,
-        'enable_kitchen_display': businessType == 'restaurant',
-        'enable_table_management': businessType == 'restaurant',
-        'enable_barcode_scanner': businessType == 'retail',
-        'enable_inventory_alerts': businessType == 'retail',
-        'role_permissions': rolePermissions,
-        'dining_mode': diningMode,
-      });
-
+      try {
+        await _client.rpc(
+          'register_business',
+          params: {
+            'p_business_name': businessName,
+            'p_business_type': businessType,
+            'p_full_name': fullName,
+            'p_owner_pin_hash': pinResult.hash,
+            'p_owner_pin_salt': pinResult.salt,
+            'p_plan': selectedPlan,
+            'p_dining_mode': diningMode,
+          },
+        );
+      } on PostgrestException catch (e) {
+        throw RegistrationException(registrationMessageFor(e.message));
+      }
       debugPrint('=== completeRegistration DONE ===');
       // ✅ Do NOT navigate here. MyApp's auth listener handles it.
       //    When completeRegistration finishes, the session is already
@@ -520,4 +470,28 @@ class AuthService {
   }
 
   User? get currentUser => _client.auth.currentUser;
+}
+
+/// Readable failure from register_business (shown on the plan picker).
+class RegistrationException implements Exception {
+  final String message;
+  const RegistrationException(this.message);
+  @override
+  String toString() => message;
+}
+
+String registrationMessageFor(String raw) {
+  if (raw.contains('already_registered')) {
+    return 'This account is already set up. Please log in.';
+  }
+  if (raw.contains('samgyup_requires')) {
+    return 'Samgyup requires a restaurant on Growth or Pro.';
+  }
+  if (raw.contains('invalid_business_name')) return 'Please enter a business name.';
+  if (raw.contains('invalid_full_name')) return 'Please enter your name.';
+  if (raw.contains('invalid_pin')) return 'Please set your owner PIN again.';
+  if (raw.contains('not_authenticated')) {
+    return 'Session expired. Please register again.';
+  }
+  return 'Could not complete setup. Please try again.';
 }
