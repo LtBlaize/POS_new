@@ -1,3 +1,4 @@
+import 'package:fluxpoint/core/services/app_info.dart';
 // lib/core/providers/order_provider.dart
 import '../utils/keyed_lock.dart';
 import '../utils/round_allocator.dart';
@@ -469,6 +470,7 @@ class OrderService {
           'tip_amount': tipAmount,
           'total_amount': totalAmount,
           'notes': notes,
+          ...(await AppInfo.orderStamp()),
         })
         .select()
         .single()
@@ -587,6 +589,7 @@ class OrderService {
         'total_amount': totalAmount,
         'notes': notes,
         'created_at': now.toUtc().toIso8601String(),
+        ...(await AppInfo.orderStamp()),
         'items': itemPayloads,
       },
     );

@@ -5,6 +5,7 @@ import 'kitchen_settings_section.dart';
 import '../../../core/models/business.dart';
 import '../../../shared/widgets/app_colors.dart';
 import '../../../core/services/audit_service.dart';
+import '../../../core/services/app_info.dart';
 import '../../pos/widgets/checkout/checkout_theme.dart';
 
 class GeneralSettingsSection extends ConsumerStatefulWidget {
@@ -67,6 +68,11 @@ class _GeneralSettingsSectionState
             _InfoRow(
               label: 'Plan',
               value: widget.business.subscriptionPlan.displayName,
+            ),
+            FutureBuilder<String>(
+              future: AppInfo.version(),
+              builder: (_, snap) =>
+                  _InfoRow(label: 'App version', value: snap.data ?? '...'),
             ),
           ],
         ),

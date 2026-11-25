@@ -1,5 +1,6 @@
 // lib/core/services/shift_service.dart
 
+import 'package:fluxpoint/core/services/app_info.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -92,6 +93,9 @@ class ShiftService {
     );
     if (rows.isEmpty) return;
     final row = Map<String, dynamic>.from(rows.first);
+    // FP-072: stamp the build on the server copy only. Not stored locally,
+    // so no local schema change is needed.
+    row['app_version'] = await AppInfo.version();
 
     if (_isOnline() && !await _hasPendingSync(shiftId)) {
       try {

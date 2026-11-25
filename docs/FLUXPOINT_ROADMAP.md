@@ -4,6 +4,26 @@
 **Stack:** Flutter / Dart, Riverpod, Supabase (Postgres + Edge Functions), local SQLite, Shelf LAN server, offline-first, Android + Windows
 **Scale today:** about 5 businesses with orders, 339 orders in the last 30 days. This is a good window to fix foundations before volume grows.
 
+
+---
+
+## PROGRESS LOG (update after every fix)
+
+**Last updated:** 2026-11-25 (0.2 done)
+
+| Task | Status | Date | Result / evidence |
+|---|---|---|---|
+| 0.1 Restore baseline migration (FP-087) | **DONE** | 2026-11-25 | Hosted `public` schema dumped and committed as `20261118080000_baseline.sql` (156,522 bytes). Replay into a fresh Postgres 17 container exited 0; counts match hosted: 45 tables, 45 functions, 76 policies, 27 triggers. Also confirmed FP-005 on the live DB: `access_enforced()` is `select false` |
+| Check: `cron.job` (FP-057) | **DONE** | 2026-11-25 | Query returned no rows: no pg_cron job calls `summarize_and_cleanup()`. FP-057 is not running through cron. Still do not schedule it before Task 3.8 |
+| Supabase migration history repair | **DONE** | 2026-11-25 | Production history had no rows. Baseline `20261118080000` marked applied with `migration repair` (history row only, no SQL run). Dry run then listed only the new migration, so `db push` is now safe to use |
+| 0.2 Version and device stamping (FP-072) | **DONE** | 2026-11-25 | Migration `20261125090000_stamp_app_version_device.sql` applied (nullable `orders.app_version`, `orders.device_id`, `cashier_shifts.app_version`). `AppInfo` stamps orders on the online insert and the offline queue payload; the replay passes the payload through whole. Shifts are stamped in `_pushShift` (server copy only, no local column), so the column holds the build that last pushed the shift. Settings > General shows the version. `pubspec.yaml` is `1.0.1+2`. Verified on the test business: online order 1 and offline-test orders 2 and 3 all show `1.0.1+2` with the same `device_id`; the new shift (Maylet) shows `1.0.1+2`. Rows from before the patch stay null |
+
+**Known limits of 0.1:** the dump covers the `public` schema only (no `auth` / `storage` schemas, Edge Function code, data, or `cron` rows). Edge Functions or an external scheduler could still call the retention function with the service role; check before closing FP-057.
+
+**Working notes:** the repo has other uncommitted edits (checkout, samgyup and reports files). Commit or park them before a task touches the same files, so each fix stays in its own commit. On Windows PowerShell use `Get-ChildItem -Recurse` (not `Select-String -Recurse`) and absolute paths in .NET file calls (`Join-Path (Get-Location).Path ...`), because .NET resolves relative paths against the user profile, not the repo.
+
+**How we work:** one task at a time. I give a command, you paste the result, I verify, then this file is updated (status, date, evidence) and committed with the fix.
+
 ---
 
 ## 0. How to read this roadmap
@@ -44,9 +64,9 @@
 
 | # | Finding | Why it is first | Phase |
 |---|---|---|---|
-| 1 | FP-087 Empty baseline migration | You cannot safely change the database without it | 0 |
+| 1 | FP-087 Empty baseline migration | **DONE 2026-11-25** | 0 |
 | 2 | FP-221 / FP-222 Tax missing from amount due, rate percent vs fraction | Direct money error (**VERIFY FIRST** against real tax rates and receipts) | 2 |
-| 3 | FP-057 Retention function deletes 30-day-old orders for every business | Permanent data loss **if scheduled** (**VERIFY FIRST**: check `cron.job`) | 3 |
+| 3 | FP-057 Retention function deletes 30-day-old orders for every business | Permanent data loss if it is ever run. `cron.job` is empty (checked 2026-11-25), so it is not scheduled through cron; an Edge Function or external caller is still unchecked | 3 |
 | 4 | FP-097 Failed report fetch shows zero sales | Owner makes decisions on false data | 3 |
 | 5 | FP-096 Shift vs report "sales" definitions differ | Daily totals can never reconcile | 3 |
 | 6 | FP-058 / FP-073 / FP-083 Stale open shifts and ineffective cash count | 23 shifts open over 24h, zero-count closes with no warning | 2 |
@@ -98,7 +118,7 @@ Run these read-only checks (adjust names if a column differs). They decide wheth
 
 | Check | Settles | If the result is... |
 |---|---|---|
-| `select jobname, schedule, command from cron.job;` | FP-057 | Retention scheduled: treat as **P0**, disable or fix before the next run. Not scheduled: stays P1 |
+| `select jobname, schedule, command from cron.job;` | FP-057 | **Checked 2026-11-25: no rows, not scheduled via cron.** Stays P1; still check Edge Functions and external schedulers |
 | Look up the stored tax rate for each business and compare with a real printed receipt | FP-221, 222 | Rates stored as 12 (percent) or tax shown on receipts but not charged: confirms a live money error |
 | `select left(business_id::text,8), count(*) from orders where is_split_payment and paid_at >= now() - interval '30 days' group by 1;` | FP-235 | Zero: no effect today, lower priority |
 | Count orders with `shift_id is null` in the last 30 days, grouped by business and cashier | Shift stamping root cause (FP-084, FP-128, S22/S23) | Root cause is still **not determined** in the audit. Do this before changing shift code |
@@ -137,8 +157,8 @@ Phases 0 and 1 can overlap. Phases 2, 3 and 4 share code (shift tally, order mir
 
 | Task | What to do | FP | Effort | Done when |
 |---|---|---|---|---|
-| 0.1 | **Restore the baseline migration.** Dump the hosted schema (`supabase db dump`, schema `public` plus RLS, functions, triggers, grants), commit it as the baseline, and replay it on a fresh local project. Diff against hosted | 087 | M | Local reset reproduces hosted; policies and functions are in git |
-| 0.2 | **Version and device stamping.** Bump `pubspec.yaml`, add `app_version` and `device_id` to orders and shifts at creation. Show version in Settings | 072 | S | Any order can be traced to a build and a device |
+| 0.1 | **DONE 2026-11-25.** **Restore the baseline migration.** Dump the hosted schema (`supabase db dump`, schema `public` plus RLS, functions, triggers, grants), commit it as the baseline, and replay it on a fresh local project. Diff against hosted | 087 | M | Local reset reproduces hosted; policies and functions are in git |
+| 0.2 | **DONE 2026-11-25.** **Version and device stamping.** Bump `pubspec.yaml`, add `app_version` and `device_id` to orders and shifts at creation. Show version in Settings | 072 | S | Any order can be traced to a build and a device |
 | 0.3 | **Observability.** Add `FlutterError.onError`, `PlatformDispatcher.onError`, `runZonedGuarded`, a central `AppLogger`, a `kDebugMode` guard on `debugPrint` (253 calls), and a crash-reporting service. Replace the 90 `catch (_)` blocks over time, starting with money, sync and print paths | 210 | L | A deliberate test crash and a failed sync both appear in a dashboard |
 | 0.4 | **Make the tests test the app.** Rewrite `shift_tally_test` and `credit_fifo_test` to import production code (2 of 14 test files only test private copies). Extract pure functions for tax, totals, shift tally, FIFO credit and add tests for ShiftService, CheckoutService, OrderService, SyncQueueService, LanServerService. Add CI running `flutter analyze` and `flutter test` | 069, 143 | L | Money-math coverage exists and runs on every push |
 | 0.5 | **Staging.** A separate Supabase project with the restored schema, a test business and test devices, plus a seed script | - | M | Migrations and enforcement experiments run on staging first |
