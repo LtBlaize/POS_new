@@ -62,12 +62,12 @@ void main() {
   group('OrderTypeX', () {
     test('value strings are correct', () {
       expect(OrderType.walkIn.value, 'walk_in');
-      expect(OrderType.takeOut.value, 'take_out');
+      expect(OrderType.takeOut.value, 'takeout');
       expect(OrderType.delivery.value, 'delivery');
     });
 
     test('fromString known values', () {
-      expect(OrderTypeX.fromString('take_out'), OrderType.takeOut);
+      expect(OrderTypeX.fromString('takeout'), OrderType.takeOut);
       expect(OrderTypeX.fromString('delivery'), OrderType.delivery);
       expect(OrderTypeX.fromString('walk_in'), OrderType.walkIn);
     });
