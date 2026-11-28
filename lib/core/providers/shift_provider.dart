@@ -81,6 +81,44 @@ class CurrentShiftNotifier extends AsyncNotifier<CashierShift?> {
     return closed;
   }
 
+  /// Shift id to stamp on a sale or session (FP-084, FP-128).
+  /// The cached state can hold an error, a null, or a shift that was closed
+  /// elsewhere, so it is not trusted: the shift is looked up again, with one
+  /// retry. Returns null only when no open shift was found. Never throws, so
+  /// a failed lookup can never block a sale.
+  Future<String?> resolveShiftIdForSale() async {
+    final businessId = ref.read(activeBusinessIdProvider);
+    final staff = ref.read(activeStaffProvider);
+    if (businessId == null || staff == null) return null;
+    final service = ref.read(shiftServiceProvider);
+
+    CashierShift? fresh;
+    for (var attempt = 1; attempt <= 2; attempt++) {
+      try {
+        fresh = await service.getOpenShift(
+          businessId: businessId,
+          staffId: staff.id,
+        );
+        if (fresh != null) break;
+      } catch (e) {
+        debugPrint('[Shift] sale lookup attempt $attempt failed: $e');
+      }
+      if (attempt == 1) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+    }
+
+    if (state.hasError || fresh?.id != state.value?.id) {
+      // The cache disagrees with the lookup (stale, error or null): rebuild it
+      // so the shift gate and the reports see the same shift.
+      ref.invalidateSelf();
+    }
+    if (fresh == null) {
+      debugPrint('[Shift] no open shift found for the sale, order unstamped');
+    }
+    return fresh?.id;
+  }
+
   Future<void> refresh() async {
     ref.invalidateSelf();
   }
