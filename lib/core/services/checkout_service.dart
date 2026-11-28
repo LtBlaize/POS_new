@@ -145,7 +145,7 @@ class CheckoutService {
     final cashierId = activeStaff?.id;
     String? shiftId;
     try {
-      shiftId = (await _ref.read(currentShiftProvider.future))?.id;
+      shiftId = await _ref.read(currentShiftProvider.notifier).resolveShiftIdForSale();
     } catch (e) {
       debugPrint('[Checkout] shift lookup failed, order will be unstamped: $e');
     }
