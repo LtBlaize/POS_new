@@ -251,7 +251,7 @@ class SamgyupService {
 
     String? shiftId;
     try {
-      shiftId = (await _ref.read(currentShiftProvider.future))?.id;
+      shiftId = await _ref.read(currentShiftProvider.notifier).resolveShiftIdForSale();
     } catch (e) {
       debugPrint('[Samgyup] shift lookup failed, session unstamped: $e');
     }
