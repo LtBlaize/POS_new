@@ -96,6 +96,9 @@ class ShiftService {
     // FP-072: stamp the build on the server copy only. Not stored locally,
     // so no local schema change is needed.
     row['app_version'] = await AppInfo.version();
+    // Never overwrite a server device_id with null: a local row rebuilt from
+    // the server copy used to lose it (84 of 86 closed shifts have null).
+    if (row['device_id'] == null) row.remove('device_id');
 
     if (_isOnline() && !await _hasPendingSync(shiftId)) {
       try {
@@ -219,7 +222,11 @@ class ShiftService {
           final d = await _db.db;
           await d.insert(
             'cashier_shifts',
-            _shiftToRow(shift),
+            _shiftToRow(
+              shift,
+              deviceId:
+                  (rows.first['device_id'] as String?) ?? resolvedDeviceId,
+            ),
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
           return shift;
@@ -740,7 +747,7 @@ class ShiftService {
     expenses: (r['expenses'] as num? ?? 0).toDouble(),
   );
 
-  Map<String, dynamic> _shiftToRow(CashierShift s) => {
+  Map<String, dynamic> _shiftToRow(CashierShift s, {String? deviceId}) => {
     'id': s.id,
     'business_id': s.businessId,
     'staff_id': s.staffId,
@@ -758,5 +765,6 @@ class ShiftService {
     'credit_given': s.creditGiven,
     'credits_paid': s.creditsPaid,
     'expenses': s.expenses,
+    if (deviceId != null) 'device_id': deviceId,
   };
 }
