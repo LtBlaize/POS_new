@@ -333,7 +333,7 @@ class SamgyupService {
   }
 
   /// Late arrivals: new guest package + its bill line.
-  Future<GuestPackage> addGuestPackage({
+  Future<GuestPackage> _addGuestPackage({
     required String sessionId,
     required SamgyupPackage package,
     required GuestType type,
@@ -348,6 +348,12 @@ class SamgyupService {
       );
     }
 
+    // Late guests get the full limit from the moment they join. The shared
+    // clock is already at `used` minutes; extensions granted so far already
+    // apply to them, so they are subtracted.
+    final used = (clock.active.inSeconds + 59) ~/ 60;
+    final lateOffset = (used - clock.extensionMinutes).clamp(0, 1 << 20);
+
     final GuestPackage g;
     try {
       g = GuestPackage.snapshot(
@@ -356,6 +362,7 @@ class SamgyupService {
         package: package,
         type: type,
         headCount: headCount,
+        extraLimitMinutes: lateOffset,
       );
     } on ArgumentError catch (e) {
       throw SamgyupException('${e.message}');
@@ -473,6 +480,37 @@ class SamgyupService {
     }
   }
 
+    Future<StopAndBillResult> stopAndBill(
+    String sessionId, {
+    bool waiveOvertime = false,
+    String? waiveReason,
+    StaffMember? authorisedBy,
+  }) => _serial(
+    sessionId,
+    () => _stopAndBill(
+      sessionId,
+      waiveOvertime: waiveOvertime,
+      waiveReason: waiveReason,
+      authorisedBy: authorisedBy,
+    ),
+  );
+
+  Future<GuestPackage> addGuestPackage({
+    required String sessionId,
+    required SamgyupPackage package,
+    required GuestType type,
+    required int headCount,
+  }) => _serial(
+    sessionId,
+    () => _addGuestPackage(
+      sessionId: sessionId,
+      package: package,
+      type: type,
+      headCount: headCount,
+    ),
+  );
+
+
   // ── Refills ────────────────────────────────────────────────────────────
 
   Future<RefillAllowance> allowance(String sessionId, String productId) async {
@@ -570,6 +608,7 @@ class SamgyupService {
             CartItem.refill(product: product, variant: variant, quantity: quantity),
           ],
           clearCart: false,
+          skipSubscriptionCheck: true,
         );
     if (res.status == CheckoutStatus.error) {
       throw SamgyupException(res.errorMessage ?? 'Could not send the refill.');
@@ -667,6 +706,7 @@ class SamgyupService {
               ),
           ],
           clearCart: false,
+          skipSubscriptionCheck: true,
         );
     if (res.status == CheckoutStatus.error) {
       throw SamgyupException(res.errorMessage ?? 'Could not send the refills.');
@@ -733,7 +773,7 @@ class SamgyupService {
   /// [waiveOvertime] adds the lines at 100% discount so the waiver is on the
   /// bill and in the audit log. The caller must have checked permission and
   /// pass the approving manager as [authorisedBy].
-  Future<StopAndBillResult> stopAndBill(
+  Future<StopAndBillResult> _stopAndBill(
     String sessionId, {
     bool waiveOvertime = false,
     String? waiveReason,
@@ -786,6 +826,7 @@ class SamgyupService {
             hasKitchen: _hasKitchen,
             items: lines,
             clearCart: false,
+            skipSubscriptionCheck: true,
           );
       if (res.status == CheckoutStatus.error) {
         throw SamgyupException(
@@ -902,6 +943,36 @@ class SamgyupService {
       }
     } catch (e) {
       debugPrint('[Samgyup] cancelIfOrderCancelled failed (non-fatal): $e');
+    }
+  }
+
+  /// Closes open sessions whose order was paid or cancelled but never
+  /// closed (app killed between payment and close). Safe to run repeatedly.
+  Future<int> reconcilePaidSessions() async {
+    try {
+      final businessId = _ref.read(activeBusinessIdProvider);
+      if (businessId == null) return 0;
+      final open = await _repo.openSessions(businessId);
+      if (open.isEmpty) return 0;
+      final orders =
+          await _ref.read(localDbServiceProvider).getOrders(businessId);
+      final byId = {for (final o in orders) o.id: o};
+      var fixed = 0;
+      for (final s in open) {
+        final o = s.orderId == null ? null : byId[s.orderId];
+        if (o == null) continue;
+        if (o.paidAt != null) {
+          await closeAfterPayment(o.id);
+          fixed++;
+        } else if (o.status == OrderStatus.cancelled) {
+          await cancelForVoidedOrder(o.id);
+          fixed++;
+        }
+      }
+      return fixed;
+    } catch (e) {
+      debugPrint('[Samgyup] reconcilePaidSessions failed (non-fatal): $e');
+      return 0;
     }
   }
 }

@@ -213,6 +213,7 @@ class GuestPackage {
     required SamgyupPackage package,
     required GuestType type,
     required int headCount,
+    int extraLimitMinutes = 0,
   }) {
     final price = package.priceFor(type);
     if (price == null) {
@@ -228,7 +229,7 @@ class GuestPackage {
       guestType: type,
       headCount: headCount,
       unitPriceCents: price,
-      timeLimitMinutes: package.timeLimitMinutes,
+      timeLimitMinutes: package.timeLimitMinutes + extraLimitMinutes,
       graceMinutes: package.graceMinutes,
       overtimeFeeCents: package.overtimeFeeCents,
       overtimeBlockMinutes: package.overtimeBlockMinutes,

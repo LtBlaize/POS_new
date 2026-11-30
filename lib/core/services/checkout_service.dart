@@ -415,14 +415,17 @@ class CheckoutService {
     required bool hasKitchen,
     required List<CartItem> items,
     bool clearCart = true,
+    bool skipSubscriptionCheck = false, // in-flight tables must be able to settle
   }) async {
     final businessId = _ref.read(activeBusinessIdProvider);
     if (businessId == null) {
       return CheckoutResult.error('No business profile found.');
     }
     if (items.isEmpty) return CheckoutResult.error('Cart is empty.');
-    final blocked = _subscriptionBlock();
-    if (blocked != null) return blocked;
+    if (!skipSubscriptionCheck) {
+      final blocked = _subscriptionBlock();
+      if (blocked != null) return blocked;
+    }
     try {
       final stockErr = await _validateCartStock(businessId, items);
       if (stockErr != null) return CheckoutResult.error(stockErr);

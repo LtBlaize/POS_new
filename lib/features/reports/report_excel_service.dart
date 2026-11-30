@@ -324,7 +324,7 @@ class ReportExcelService {
               'id, order_number, paid_at, payment_method, cashier_id, '
               'customer_name, status, subtotal, tax_amount, staff_members(name), '
               'order_items(product_name, quantity, unit_price, subtotal, '
-              'products(category_name))',
+              'line_kind, products(category_name))',
             )
             .eq('business_id', businessId)
             .neq('status', 'cancelled')
@@ -378,8 +378,13 @@ class ReportExcelService {
         final unit = (item['unit_price'] as num?)?.toDouble() ?? 0;
         final lineSub = (item['subtotal'] as num?)?.toDouble() ?? unit * qty;
         final raw = unit * qty;
+        final kind = item['line_kind'] as String? ?? 'item';
         final discPct =
-            raw > 0 ? ((raw - lineSub) / raw * 100).clamp(0.0, 100.0) : 0.0;
+            kind == 'refill'
+                ? 100.0
+                : (raw > 0
+                    ? ((raw - lineSub) / raw * 100).clamp(0.0, 100.0)
+                    : 0.0);
         final prod = item['products'];
         result.add(
           _SalesRow(

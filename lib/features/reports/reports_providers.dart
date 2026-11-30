@@ -349,7 +349,7 @@ final slowMoversProvider = FutureProvider.family<
       businessId,
       startUtc,
       endUtc,
-      'status, order_items(product_id, product_name, quantity, subtotal, cost_at_sale)',
+      'status, order_items(product_id, product_name, quantity, subtotal, cost_at_sale, line_kind)',
       includeCancelled: false,
     );
 
@@ -359,8 +359,13 @@ final slowMoversProvider = FutureProvider.family<
       for (final item in (order['order_items'] as List? ?? [])) {
         final pid = item['product_id'] as String? ?? '';
         final name = item['product_name'] as String? ?? '';
+        final kind = item['line_kind'] as String? ?? 'item';
+        if (kind == 'package' || kind == 'overtime') continue;
         final qty = item['quantity'] as int? ?? 0;
-        final sub = (item['subtotal'] as num?)?.toDouble() ?? 0.0;
+        final sub =
+            kind == 'refill'
+                ? 0.0
+                : (item['subtotal'] as num?)?.toDouble() ?? 0.0;
         final cost = ((item['cost_at_sale'] as num?)?.toDouble() ?? 0.0) * qty;
         final acc = soldMap[pid];
         soldMap[pid] =

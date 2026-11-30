@@ -4,9 +4,12 @@
 // walk-in items. Tapping a free table starts a session; tapping a busy table
 // opens its live session sheet.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/samgyup_service.dart';
+import '../../core/services/refill_request_service.dart';
 
 import '../../core/services/samgyup_repository.dart';
 import '../../core/services/samgyup_sync_service.dart';
@@ -25,6 +28,14 @@ class SamgyupHome extends ConsumerStatefulWidget {
 
 class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
   bool _quick = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Frees tables whose order was paid or cancelled but whose session never
+    // closed (app killed mid-checkout). Never throws.
+    unawaited(ref.read(samgyupServiceProvider).reconcilePaidSessions());
+  }
 
   /// Called by the floor plan for every table tap. The return value tells the
   /// floor plan what to do next: 'pay' / 'add' run its existing flows,
@@ -93,6 +104,8 @@ class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(samgyupSyncProvider); // starts pull + realtime
+    ref.watch(refillRequestProvider); // starts QR refill requests
     ref.watch(samgyupSyncProvider); // starts pull + realtime
     return Column(
       children: [
