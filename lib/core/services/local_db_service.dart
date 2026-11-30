@@ -54,7 +54,7 @@ final localDbServiceProvider = Provider<LocalDbService>((ref) {
   return LocalDbService();
 });
 
-const _kDbVersion = 26;
+const _kDbVersion = 27;
 const _kDbName = 'pos_offline.db';
 
 // ── Service ───────────────────────────────────────────────────────────────────
@@ -176,7 +176,8 @@ class LocalDbService {
           )).map((r) => r['name'] as String).toSet();
       final row = {
         for (final e in server.entries)
-          if (cols.contains(e.key)) e.key: e.value,
+          if (cols.contains(e.key))
+            e.key: (e.value is bool ? ((e.value as bool) ? 1 : 0) : e.value),
       };
       await txn.insert(
         'cashier_shifts',
@@ -510,7 +511,13 @@ class LocalDbService {
         other_sales REAL NOT NULL DEFAULT 0,
         credit_given REAL NOT NULL DEFAULT 0,
         credits_paid REAL NOT NULL DEFAULT 0,
-        expenses REAL NOT NULL DEFAULT 0
+        expenses REAL NOT NULL DEFAULT 0,
+        closed_by_staff_id TEXT,
+        closed_by_staff_name TEXT,
+        force_closed INTEGER NOT NULL DEFAULT 0,
+        force_close_reason TEXT,
+        expected_cash REAL,
+        variance_reason TEXT
       )
     ''');
 
@@ -1094,6 +1101,31 @@ class LocalDbService {
           debugPrint('[LocalDb] v26: auto_lock added to staff_members');
         }
       }
+    }
+    if (oldVersion < 27) {
+      // FP-058: force-close columns. No try/catch on purpose (see v25): a
+      // throw rolls the upgrade back and opening the DB fails loudly.
+      final shiftCols =
+          (await db.rawQuery('PRAGMA table_info(cashier_shifts)'))
+              .map((r) => r['name'] as String)
+              .toSet();
+      const newCols = {
+        'closed_by_staff_id': 'TEXT',
+        'closed_by_staff_name': 'TEXT',
+        'force_closed': 'INTEGER NOT NULL DEFAULT 0',
+        'force_close_reason': 'TEXT',
+        'expected_cash': 'REAL',
+        'variance_reason': 'TEXT',
+      };
+      // PRAGMA returns no rows when the table does not exist (minimal test DBs).
+      for (final c in newCols.entries) {
+        if (shiftCols.isNotEmpty && !shiftCols.contains(c.key)) {
+          await db.execute(
+            'ALTER TABLE cashier_shifts ADD COLUMN ${c.key} ${c.value}',
+          );
+        }
+      }
+      debugPrint('[LocalDb] v27: force-close columns added to cashier_shifts');
     }
   }
 

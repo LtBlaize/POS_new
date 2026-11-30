@@ -16,6 +16,15 @@ class CashierShift {
   final double? actualCashCount;
   final String? notes;
 
+  // Who closed the shift and how (FP-058). staffId and staffName stay the
+  // cashier who opened it.
+  final String? closedByStaffId;
+  final String? closedByStaffName;
+  final bool forceClosed;
+  final String? forceCloseReason;
+  final double? expectedCashAtClose; // stored at close, to audit the variance
+  final String? varianceReason;
+
   // Computed at close time (from orders during shift)
   final double totalSales;
   final double cashSales;
@@ -36,6 +45,12 @@ class CashierShift {
     this.closedAt,
     this.actualCashCount,
     this.notes,
+    this.closedByStaffId,
+    this.closedByStaffName,
+    this.forceClosed = false,
+    this.forceCloseReason,
+    this.expectedCashAtClose,
+    this.varianceReason,
     this.totalSales = 0,
     this.cashSales = 0,
     this.gcashSales = 0,
@@ -60,6 +75,12 @@ class CashierShift {
     double? actualCashCount,
     String? notes,
     ShiftStatus? status,
+    String? closedByStaffId,
+    String? closedByStaffName,
+    bool? forceClosed,
+    String? forceCloseReason,
+    double? expectedCashAtClose,
+    String? varianceReason,
     double? totalSales,
     double? cashSales,
     double? gcashSales,
@@ -78,6 +99,12 @@ class CashierShift {
     closedAt: closedAt ?? this.closedAt,
     actualCashCount: actualCashCount ?? this.actualCashCount,
     notes: notes ?? this.notes,
+    closedByStaffId: closedByStaffId ?? this.closedByStaffId,
+    closedByStaffName: closedByStaffName ?? this.closedByStaffName,
+    forceClosed: forceClosed ?? this.forceClosed,
+    forceCloseReason: forceCloseReason ?? this.forceCloseReason,
+    expectedCashAtClose: expectedCashAtClose ?? this.expectedCashAtClose,
+    varianceReason: varianceReason ?? this.varianceReason,
     totalSales: totalSales ?? this.totalSales,
     cashSales: cashSales ?? this.cashSales,
     gcashSales: gcashSales ?? this.gcashSales,

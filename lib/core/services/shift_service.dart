@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import '../models/shift.dart';
 import 'local_db_service.dart';
 import 'connectivity_service.dart';
+import 'shift_rules.dart';
 import 'sync_queue_service.dart';
 
 final shiftServiceProvider = Provider<ShiftService>((ref) {
@@ -99,6 +100,11 @@ class ShiftService {
     // Never overwrite a server device_id with null: a local row rebuilt from
     // the server copy used to lose it (84 of 86 closed shifts have null).
     if (row['device_id'] == null) row.remove('device_id');
+    // SQLite keeps force_closed as 0/1; the server column is boolean.
+    if (row.containsKey('force_closed')) {
+      row['force_closed'] =
+          row['force_closed'] == 1 || row['force_closed'] == true;
+    }
 
     if (_isOnline() && !await _hasPendingSync(shiftId)) {
       try {
@@ -213,6 +219,11 @@ class ShiftService {
             .order('opened_at', ascending: false)
             .limit(1)
             .timeout(_net);
+        await _reconcileLocalOpen(
+          businessId,
+          staffId,
+          rows.map((r) => r['id'] as String).toSet(),
+        );
         if (rows.isNotEmpty) {
           final shift = _shiftFromMap(rows.first);
           // Unsynced local change (e.g. closed offline) is newer than the server.
@@ -266,6 +277,11 @@ class ShiftService {
     required String shiftId,
     required double actualCashCount,
     String? notes,
+    String? closedByStaffId,
+    String? closedByStaffName,
+    bool forced = false,
+    String? forceReason,
+    String? varianceReason,
   }) async {
     final shift = await _getShiftById(shiftId);
     if (shift == null) throw Exception('Shift not found');
@@ -296,7 +312,22 @@ class ShiftService {
       where: 'id = ?',
       whereArgs: [shiftId],
     );
-    final expenses = (expRows.firstOrNull?['expenses'] as num? ?? 0).toDouble();
+    // FP-058: a shift this device never stored reads 0 locally. Take the
+    // largest of local, loaded and server values, so a close never writes
+    // a lower expense total than the server already has.
+    final localExpenses =
+        (expRows.firstOrNull?['expenses'] as num?)?.toDouble();
+    final serverExpenses = await _fetchServerExpenses(shiftId);
+    final expenses = pickExpenses(
+      local: pickExpenses(local: localExpenses, server: shift.expenses),
+      server: serverExpenses,
+    );
+    final expectedAtClose = expectedCashFrom(
+      openingCash: shift.openingCash,
+      cashSales: summary['cash_sales']!,
+      creditsPaid: summary['credits_paid']!,
+      expenses: expenses,
+    );
 
     final updates = {
       'status': 'closed',
@@ -310,6 +341,13 @@ class ShiftService {
       'credit_given': summary['credit_given'],
       'credits_paid': summary['credits_paid'],
       'expenses': expenses,
+      // FP-058: who closed it. The opening cashier stays in staff_id/staff_name.
+      'closed_by_staff_id': closedByStaffId ?? shift.staffId,
+      'closed_by_staff_name': closedByStaffName ?? shift.staffName,
+      'force_closed': forced ? 1 : 0,
+      'force_close_reason': forceReason,
+      'expected_cash': expectedAtClose,
+      'variance_reason': varianceReason,
     };
 
     final d = await _db.db;
@@ -339,6 +377,12 @@ class ShiftService {
       creditGiven: summary['credit_given']!,
       creditsPaid: summary['credits_paid']!,
       expenses: expenses,
+      closedByStaffId: closedByStaffId ?? shift.staffId,
+      closedByStaffName: closedByStaffName ?? shift.staffName,
+      forceClosed: forced,
+      forceCloseReason: forceReason,
+      expectedCashAtClose: expectedAtClose,
+      varianceReason: varianceReason,
     );
 
     debugPrint('[ShiftClose] Closed shift: ${closed.id}');
@@ -347,6 +391,99 @@ class ShiftService {
   }
 
   // ── Live totals preview ────────────────────────────────────────────────────
+
+  Future<double?> _fetchServerExpenses(String shiftId) async {
+    if (!_isOnline()) return null;
+    try {
+      final rows = await _supabase
+          .from('cashier_shifts')
+          .select('expenses')
+          .eq('id', shiftId)
+          .limit(1)
+          .timeout(_net);
+      if (rows.isEmpty) return null;
+      return (rows.first['expenses'] as num?)?.toDouble();
+    } catch (e) {
+      debugPrint('[ShiftClose] server expenses lookup failed: $e');
+      return null;
+    }
+  }
+
+  /// All open shifts of a business, oldest first (stale-shift banner, FP-058).
+  /// Server first, local table when offline.
+  Future<List<CashierShift>> getOpenShiftsForBusiness(
+    String businessId,
+  ) async {
+    if (_isOnline()) {
+      try {
+        final rows = await _supabase
+            .from('cashier_shifts')
+            .select()
+            .eq('business_id', businessId)
+            .eq('status', 'open')
+            .order('opened_at', ascending: true)
+            .timeout(_net);
+        return rows.map(_shiftFromMap).toList();
+      } catch (e) {
+        debugPrint('[Shift] business open-shift lookup failed: $e');
+      }
+    }
+    final d = await _db.db;
+    final rows = await d.query(
+      'cashier_shifts',
+      where: 'business_id = ? AND status = ?',
+      whereArgs: [businessId, 'open'],
+      orderBy: 'opened_at ASC',
+    );
+    return rows.map(_shiftFromMap).toList();
+  }
+
+  /// A shift closed elsewhere (for example force-closed by a manager) stays
+  /// open in this device's local table. Mark it closed here, so the offline
+  /// fallback cannot bring it back. Only rows the server says are closed and
+  /// that have nothing waiting to sync are touched, so a shift opened offline
+  /// is never hidden. No network call when nothing disagrees.
+  Future<void> _reconcileLocalOpen(
+    String businessId,
+    String staffId,
+    Set<String> serverOpenIds,
+  ) async {
+    final d = await _db.db;
+    final local = await d.query(
+      'cashier_shifts',
+      columns: ['id'],
+      where: 'business_id = ? AND staff_id = ? AND status = ?',
+      whereArgs: [businessId, staffId, 'open'],
+    );
+    final candidates = <String>[];
+    for (final r in local) {
+      final id = r['id'] as String;
+      if (serverOpenIds.contains(id)) continue;
+      if (await _hasPendingSync(id)) continue;
+      candidates.add(id);
+    }
+    if (candidates.isEmpty) return;
+    try {
+      final closed = await _supabase
+          .from('cashier_shifts')
+          .select()
+          .inFilter('id', candidates)
+          .eq('status', 'closed')
+          .timeout(_net);
+      for (final row in closed) {
+        final update = _shiftToRow(_shiftFromMap(row))..remove('id');
+        await d.update(
+          'cashier_shifts',
+          update,
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+        debugPrint('[Shift] ${row['id']} was closed on another device');
+      }
+    } catch (e) {
+      debugPrint('[Shift] local reconcile failed: $e');
+    }
+  }
 
   Future<CashierShift> withLiveTotals(CashierShift shift) async {
     final summary = await _computeShiftSummary(
@@ -738,6 +875,12 @@ class ShiftService {
             ? (r['actual_cash_count'] as num).toDouble()
             : null,
     notes: r['notes'] as String?,
+    closedByStaffId: r['closed_by_staff_id'] as String?,
+    closedByStaffName: r['closed_by_staff_name'] as String?,
+    forceClosed: r['force_closed'] == true || r['force_closed'] == 1,
+    forceCloseReason: r['force_close_reason'] as String?,
+    expectedCashAtClose: (r['expected_cash'] as num?)?.toDouble(),
+    varianceReason: r['variance_reason'] as String?,
     totalSales: (r['total_sales'] as num? ?? 0).toDouble(),
     cashSales: (r['cash_sales'] as num? ?? 0).toDouble(),
     gcashSales: (r['gcash_sales'] as num? ?? 0).toDouble(),
@@ -758,6 +901,12 @@ class ShiftService {
     'closed_at': s.closedAt?.toUtc().toIso8601String(),
     'actual_cash_count': s.actualCashCount,
     'notes': s.notes,
+    'closed_by_staff_id': s.closedByStaffId,
+    'closed_by_staff_name': s.closedByStaffName,
+    'force_closed': s.forceClosed ? 1 : 0,
+    'force_close_reason': s.forceCloseReason,
+    'expected_cash': s.expectedCashAtClose,
+    'variance_reason': s.varianceReason,
     'total_sales': s.totalSales,
     'cash_sales': s.cashSales,
     'gcash_sales': s.gcashSales,

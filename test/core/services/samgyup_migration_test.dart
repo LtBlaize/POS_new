@@ -81,7 +81,7 @@ void main() {
   group('fresh install', () {
     test('creates v25 and passes verification', () async {
       final db = await LocalDbService().db;
-      expect(await userVersion(db), 26);
+      expect(await userVersion(db), 27);
       await verifySamgyupSchema(db);
       for (final t in kSamgyupLegacyTables) {
         expect(await tableExists(db, t), isFalse, reason: t);
@@ -253,7 +253,7 @@ void main() {
       });
 
       final db = await LocalDbService().db;
-      expect(await userVersion(db), 26);
+      expect(await userVersion(db), 27);
       await verifySamgyupSchema(db);
 
       expect(await columns(db, 'samgyup_sessions'),
@@ -304,7 +304,7 @@ void main() {
       });
 
       final db = await LocalDbService().db;
-      expect(await userVersion(db), 26);
+      expect(await userVersion(db), 27);
       await verifySamgyupSchema(db);
 
       final item = (await db.query('order_items')).single;
