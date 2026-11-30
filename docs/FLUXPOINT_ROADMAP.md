@@ -9,9 +9,9 @@
 
 ## PROGRESS LOG (update after every fix)
 
-**Last updated:** 2026-11-28 (App fix: shift stamping at the sale and device_id (FP-084..., PARTIAL)
+**Last updated:** 2026-12-01 (Plan change: fast-track order adopted, see Section 5.1; no code or database change). Last code change: 2026-11-28, app fix for shift stamping and device_id (FP-084, FP-128, FP-072), PARTIAL
 
-**Next up:** Release a build so Liriko and House of Maki get these fixes, then re-run the null-with-cashier check on real new sales (expect 0 rows, trigger covers online sales, the app fix covers the rest); cashier warning when no shift is found; read both Liriko shift rows after the manager closes them (a678aeed, a5bb3df4); second backfill runs for Annamart and Liriko (expect no rows); stale shifts and force-close (FP-058, 2.C1, D10). Also finish 1.1 after the build rollout; D1 tax model open
+**Next up:** Follow the first-7-days list in Section 5.1. In short: Release a build so Liriko and House of Maki get these fixes, then re-run the null-with-cashier check on real new sales (expect 0 rows, trigger covers online sales, the app fix covers the rest); cashier warning when no shift is found; read both Liriko shift rows after the manager closes them (a678aeed, a5bb3df4); second backfill runs for Annamart and Liriko (expect no rows); stale shifts and force-close (FP-058, 2.C1, D10). Also finish 1.1 after the build rollout; D1 tax model open
 
 | Task | Status | Date | Result / evidence |
 |---|---|---|---|
@@ -36,6 +36,7 @@
 | Backfill orders.shift_id: Annamart, Liriko and Luxowash checked (FP-084, FP-128, FP-058) | **PARTIAL** | 2026-11-28 | DONE 2026-11-28: shift_stamp_backfill.sql run on Annamart (9387d6fc), since 2026-10-01, max_age_hours 72: preview 20 candidates, 10 to stamp, 10 too old; run stamped 10. Checks: 0 stamped orders outside their shift window, 10 left null with a cashier, 58 stamped since 2026-10-01. Second run: PENDING. Preview across the real businesses since 2026-10-01 (Annamart, Liriko, IH!, Luxowash, Luxx Carrus; House of Maki done earlier): IH! 0029337b and Luxx Carrus 6d0e4897 have nothing to backfill. Liriko (fa374e15): 27 candidates, 0 stampable, all in two shifts still OPEN since 2026-08-31 (about 61 days): a678aeed-9e46-4e54-9f60-60f13ff535ba (15 orders) and a5bb3df4-ebd4-438e-83fd-90699c7d8fc8 (12 orders). New Liriko sales from those two staff keep going into these stale shifts, so Liriko shift and cash reports are wrong until a manager closes them with a count (D10). Annamart skipped 10 in stale shifts 06d6146d-7830-4766-b342-93e31e7fe2d4 (5), 5c4aabce-3e54-4bbb-993e-26a45abcf42d (3), 0e971b76-7234-473b-8bd3-92cb8c97362a (2). Luxowash (c8bb6321): 6 candidates, 1 stampable and not run, 5 skipped in 0a940790-0fa7-446e-a15d-177f356f66a7 (2), 74cb3784-8c41-467d-a46f-e372c0e12de9 (2), 7efeddd4-e06c-45b7-a67e-98d4a1903cd9 (1). Skipped orders left null on purpose for the stale-shift cleanup. Side effect as expected: updated_at set to now() on the 10 stamped rows via trg_orders. Trigger check on real new sales still PENDING. Open question: c8bb6321 is on the real list but an earlier entry calls it the test business on build 1.0.1+2. NOT done: Luxowash 1-order backfill, stale-shift cleanup, app fix, device_id fix |
 | Backfill orders.shift_id: Liriko stale shifts (FP-084, FP-128, FP-058) | **PARTIAL** | 2026-11-28 | DONE 2026-11-28: shift_stamp_backfill.sql run on Liriko Karaoke Lounge (fa374e15), since 2026-08-31, max_age_hours null (both shifts are stale on purpose): preview a678aeed 15, a5bb3df4 13; run stamped 28. Checks: 0 stamped orders outside their shift window, 0 null with a cashier, 77 stamped since 2026-08-31 (a5bb3df4 6+13, a678aeed 43+15). Second run: PENDING. Annamart second run: PENDING. Findings: both Liriko shifts are still OPEN since 2026-08-31, summary fields (cash_sales, total_sales, actual_cash_count) are all 0 and filled only at close; a5bb3df4 is Raquel Nobleza (opening_cash 500, last order 2026-11-21, device 37113741), a678aeed is the generic Cashier account (opening_cash 0, last order 2026-11-26, device 24019010); sales totals 145580.40 and 108404.34 are total_amount, not expected cash. Close order: stamp first, then close, so the close screen sees all orders (assumed from the zero summary fields, close_shift_screen not read). Side effect as expected: updated_at set to now() on the 28 rows via trg_orders. Trigger check on real new sales still PENDING. NOT done: closing both Liriko shifts (manager count, who owns the shared drawer, whether Raquel still works there), other stale shifts, Luxowash 1-order backfill and c8bb6321 real/test question, app fix, device_id fix |
 | App fix: shift stamping at the sale and device_id (FP-084, FP-128, FP-072) | **PARTIAL** | 2026-11-28 | DONE 2026-11-28: three commits. 7e90949 shift_service.dart: _pushShift drops a null device_id, _shiftToRow takes deviceId, getOpenShift keeps the server device_id (else this device's id) when rebuilding the local row. 77e4b2c shift_provider.dart: resolveShiftIdForSale() looks the shift up again with one retry (300 ms pause), never throws, invalidates the cached provider when it disagrees. 8dc0be8 checkout_service.dart (the sale) and 04d1c93 samgyup_service.dart (the samgyup session) call resolveShiftIdForSale instead of reading the cached currentShiftProvider; a failed lookup still allows the sale (unstamped, trigger fills it online). flutter analyze clean, 225 tests pass (none cover these paths). Code read: every checkout_dialog.dart call goes through CheckoutService.placeOrder, which is the single place that picks the shift; OrderService.placeOrder takes an optional shiftId, only checkout and samgyup pass it. CORRECTION: the offline-lookup theory is mostly refuted, getOpenShift has a fallback query without the device_id filter (lines 249 to 259). Leading suspect for FP-084 is the cached currentShiftProvider (a cached error or null rethrown on every checkout and swallowed at checkout_service line 149, or a shift closed elsewhere that stays cached); still unproven. NOT done: cashier warning when no shift is found (pos_screen.dart), server check that a closed shift keeps device_id from a real device on the new build (c8bb6321 manual test skipped), build rollout (real businesses still on older builds), re-stamping local orders after adoptServerShift (2.C3), extra getOpenShift query per sale not measured on a device |
+| Plan: fast-track order and web portal placement | **PLAN (no code change)** | 2026-12-01 | Owner asked to finish quickly and asked whether a customer website (analytics, update, remove, enable, disable) can be built now. Decision recorded in Section 5.1: tasks are grouped into Must do first, Should do next and Can wait; the portal is split into read-only analytics (after the report tasks) and write actions (after the server-side checks). Nothing is dropped from Phases 0-9, only reordered. Time figures in 5.1 are estimates, not measured. Status at this date: nothing in the Must-do group is DONE yet; 1.1, 2.C0, 2.C3 are PARTIAL |
 
 **Known limits of 0.1:** the dump covers the `public` schema only (no `auth` / `storage` schemas, Edge Function code, data, or `cron` rows). Edge Functions or an external scheduler could still call the retention function with the service role; check before closing FP-057.
 
@@ -134,6 +135,7 @@ Several fixes cannot start until these are decided. Suggested defaults are inclu
 | D10 | **Stale shift policy:** auto-close after N hours? who can force-close another cashier's shift? | FP-058 | Warn at 16h, manager force-close with count and reason, never silent auto-close |
 | D11 | **Server retention:** how long to keep orders, what to archive | FP-057 | Never delete without a monthly summary stored first; keep at least 6 months of orders |
 | D12 | **Plan catalog source of truth:** code constants or the `subscription_plans` table | FP-189, 142, 133 | One source (the table), read by both the admin console and the POS |
+| D13 | **Customer web portal scope** (added 2026-12-01): which analytics a customer may see, and what "update, remove, enable, disable" means (products, promos, staff, orders, or the business itself) | Portal (Phase 9, see Section 5.1) | Read-only analytics first. Writes only for items with server-side role checks (after Task 1.6). Enabling or disabling a business or plan is never a customer action: it stays in the admin console (Phase 6). **Still open:** the owner has not yet said what "enable/disable" refers to |
 
 ---
 
@@ -175,6 +177,61 @@ Run these read-only checks (adjust names if a column differs). They decide wheth
 | 9 | Product improvements | after stabilisation | all above | Refund module, kitchen printer, real expenses etc. |
 
 Phases 0 and 1 can overlap. Phases 2, 3 and 4 share code (shift tally, order mirror) so run them in order. A single developer should expect roughly **4-5 months** for Phases 0-7; two developers can overlap 2/3 and 4/5.
+
+### 5.1 Fast-track order (adopted 2026-12-01)
+
+**Goal:** finish as quickly as is safe by doing what protects money and data first. This section reorders work; it does not remove any task. Every task not named below stays in its phase table, unscheduled, and the Phase 0-9 exit criteria are unchanged. The old 4-5 month figure above stays as the full-scope estimate. **The week figures below are estimates, not measurements**, and assume one developer handing whole tasks (code, tests and migration together) to a coding session, releasing builds weekly, and the owner decisions made early.
+
+**Do not rush (unchanged from Section 17):** anything that deletes data (FP-057, stale-shift cleanup), anything that turns on enforcement (Phase 6), tax math before D1, and permission migrations (verify each with `has_function_privilege`).
+
+#### Tier 1 - Must do first (estimate 3-4 weeks)
+
+| Task | Why it is in this tier | Status 2026-12-01 | Depends on |
+|---|---|---|---|
+| 2.C0 / 2.C3 finish | Shift stamping: the database trigger and backfills are live, the app fix is committed but real devices are not on the new build | PARTIAL | Build rollout |
+| 1.1 finish | Drop the open `businesses_insert` and `configs_insert` policies | PARTIAL | Real devices on a build that calls `register_business` (checked 2026-11-28: they were not) |
+| 2.C1 | 25 shifts open over 24 h; Liriko reports wrong until its two shifts are closed | not started | D10 |
+| 2.C2 | Cash count has a default of 0.00 and no variance control | not started | D10 helps |
+| 1.4 | Platform admins can read staff PIN hashes | not started | none |
+| 1.6 | Role checks are mostly UI-only | not started | none; large (L) |
+| 2.B3 | One server-side void that fixes stock, credit, receipt and shift together | not started | D4 for the refund side only |
+| 3.1 | One `SalesMath` so shift, report and export agree | not started | D2 |
+| 3.2 | A failed report fetch must not show zero | not started | none |
+| 3.8 | Make the retention function safe before anything schedules it | not started | D11 |
+| 4.1, 4.3 | Failed or lost sync work must be visible and protected from refresh | not started | none |
+
+#### Tier 2 - Should do next (estimate 3-4 weeks)
+
+0.3 observability, 0.4 tests for money code, 2.A1 tax (only after D1; latent today, all rates are 0), 2.D1 to 2.D5 credits, 3.3 business day (after D3), 3.5 export fixes, 2.E1 CSV import safety, and 3.9 the reconciliation test (built together with 3.1, because rule 9 in Section 2 depends on it).
+
+#### Tier 3 - Can wait
+
+Phase 5 (restaurant, kitchen, printing), Phase 8 (performance and file splitting), Phase 9, and most of Phase 7. Phase 6 is scheduled by the subscription go-live decision (D5), not by this order, because it is a revenue and rollout decision rather than a bug fix. The remaining tasks of Phases 0-4 that are not named in Tier 1 or 2 (for example 0.5 beyond what is needed below, 1.3, 1.5, 1.7-1.10, 2.A2, 2.B1, 2.B2, 2.B4-2.B6, 2.C4, 2.C5, 2.D6, 3.4, 3.6, 3.7, 4.2, 4.4-4.10) stay unscheduled and are picked up after Tier 2; move one earlier only if a check shows it is hurting a real business.
+
+#### Owner decisions to make first
+
+D2, D3, D4 and D10 have suggested defaults in Section 3 and can be answered immediately. D1 is different: it needs a fact from you (are menu prices tax-inclusive or tax-exclusive), but because every business has tax rate 0 today it blocks only 2.A1, the tax rows of 3.1 and the tax sheet in 3.5, not the rest. D11 is needed before 3.8. D13 is needed before any portal work.
+
+#### First 7 days (in this order)
+
+1. Release the build that has the shift fix (commits 7e90949, 77e4b2c, 8dc0be8, 04d1c93), then re-run the check for orders with `shift_id` null and a cashier on sales after the rollout (expect 0).
+2. Have a manager close the two stale Liriko shifts (a678aeed, a5bb3df4) with a count (D10).
+3. Answer D2, D3, D4, D10 (and D1 when you can).
+4. Set up staging (Task 0.5), because Tier 1 changes should run there first. Remember the finding from 0.6: staging needs the Supabase local stack or the `supabase/postgres` image, not stock Postgres.
+5. Start 2.C1 and 2.C2 together.
+
+#### Customer web portal (analytics plus update, remove, enable, disable)
+
+Not before Tier 1. The portal reads and writes the same database, so it would show the numbers this roadmap says do not yet reconcile (FP-096, 097, 106, 107) and would widen the open security gaps (open insert policies, UI-only roles: FP-121, 133, Task 1.6). Build it in two steps:
+
+| Portal part | Start after | Notes |
+|---|---|---|
+| Read-only analytics | 1.6, 3.1, 3.2, 3.3 and decisions D2, D3 | The portal must use the same `SalesMath` as the app so both show the same numbers |
+| Enable / disable products, promos, staff | 1.6 and, for promos, 7.1 | Writes must be enforced in the database, not by hidden buttons |
+| Update / remove orders | 2.B3 and 2.B4 with decision D4 | Voids and refunds must correct stock, credit and shifts together |
+| Enable / disable a business or plan | not a customer action | Stays in the admin console (Phase 6) |
+
+What can start now without risk: write down which roles see and change what (D13), build against the staging project (0.5), and make a throwaway read-only prototype on fake staging data to test the layout.
 
 ---
 
@@ -391,6 +448,7 @@ Because enforcement is off at both app and database level, switching it on is th
 - **Audit trail coverage** for promos, prices, discounts and settings changes (FP-180).
 - **Per-business timezone and business-day settings screen** (D3).
 - **Credit management:** limits, write-offs, merge, statements (FP-095).
+- **Customer web portal** (added 2026-12-01): read-only analytics first, then limited write actions. Prerequisites and order are in Section 5.1; scope is open decision D13.
 
 ---
 
