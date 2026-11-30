@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:fluxpoint/core/models/shift.dart';
+import 'package:fluxpoint/core/models/staff.dart';
+import 'package:fluxpoint/core/providers/staff_provider.dart';
 import 'package:fluxpoint/core/providers/app_context_provider.dart';
 import 'package:fluxpoint/core/providers/shift_provider.dart';
 import 'package:fluxpoint/core/services/connectivity_service.dart';
@@ -66,8 +68,16 @@ final staleShiftsProvider = FutureProvider<List<CashierShift>>((ref) async {
   final shifts = await ref
       .read(shiftServiceProvider)
       .getOpenShiftsForBusiness(businessId);
+  // Kitchen staff handle no money: their shifts are not stale-warned.
+  final staffList =
+      ref.watch(staffListProvider).asData?.value ?? const <StaffMember>[];
+  final kitchenIds = {
+    for (final m in staffList)
+      if (m.role == StaffRole.kitchen) m.id,
+  };
   final now = DateTime.now();
-  return shifts
-      .where((s) => isStale(s, settings.staleHours, now: now))
-      .toList();
+  return withoutKitchenShifts(
+    shifts,
+    kitchenIds,
+  ).where((s) => isStale(s, settings.staleHours, now: now)).toList();
 });

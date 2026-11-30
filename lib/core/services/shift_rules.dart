@@ -70,3 +70,12 @@ double expectedCashFrom({
   required double creditsPaid,
   required double expenses,
 }) => openingCash + cashSales + creditsPaid - expenses;
+
+/// Kitchen staff handle no money, so their open shifts are not part of the
+/// stale-shift warning or the cash force close. Matches by staff id only
+/// (names are not unique). A shift whose staff is unknown is kept, so a lookup
+/// gap can never hide a cash shift.
+List<CashierShift> withoutKitchenShifts(
+  List<CashierShift> shifts,
+  Set<String> kitchenStaffIds,
+) => shifts.where((s) => !kitchenStaffIds.contains(s.staffId)).toList();
