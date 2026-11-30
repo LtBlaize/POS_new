@@ -25,6 +25,7 @@ import 'widgets/product/product_grid.dart';
 import 'widgets/product/promo_grid.dart';
 import '../../core/providers/shift_provider.dart';
 import '../../features/shifts/close_shift_screen.dart';
+import '../shifts/stale_shift_banner.dart';
 import '../../shared/widgets/app_colors.dart';
 import '../../core/config/access_enforcement_flag.dart';
 import '../auth/subscription_expired_screen.dart';
@@ -563,6 +564,7 @@ class _POSMainState extends ConsumerState<_POSMain> {
         else
           TopBar(onCameraTap: _openCameraScanner),
         const TrialBanner(),
+        const StaleShiftBanner(),
         if (widget.featureManager.hasFeature('tables')) const TableSelector(),
         const CategoryBar(),
         Expanded(

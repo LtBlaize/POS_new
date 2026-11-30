@@ -21,6 +21,8 @@ import 'core/services/sync_queue_service.dart';
 import 'features/auth/auth_provider.dart';
 import 'features/auth/profile_refresh_service.dart';
 import 'features/auth/register_screen.dart'; // for pendingUserIdProvider
+import 'core/providers/shift_provider.dart';
+import 'core/providers/stale_shifts_provider.dart';
 
 // ── Device role ────────────────────────────────────────────────────────────────
 final deviceRoleProvider = StateProvider<DeviceRole>((ref) => DeviceRole.pos);
@@ -268,6 +270,10 @@ class _MyAppState extends ConsumerState<MyApp> with WidgetsBindingObserver {
       WidgetsBinding.instance.scheduleForcedFrame();
       WidgetsBinding.instance.handleBeginFrame(null);
       WidgetsBinding.instance.handleDrawFrame();
+      // FP-058: re-check stale shifts, and drop a cached shift that was
+      // closed on another device.
+      ref.invalidate(staleShiftsProvider);
+      ref.invalidate(currentShiftProvider);
       if (mounted) setState(() {});
     }
   }
