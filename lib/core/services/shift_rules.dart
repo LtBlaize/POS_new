@@ -79,3 +79,52 @@ List<CashierShift> withoutKitchenShifts(
   List<CashierShift> shifts,
   Set<String> kitchenStaffIds,
 ) => shifts.where((s) => !kitchenStaffIds.contains(s.staffId)).toList();
+
+// ── Cash count control (FP-073, FP-083) ───────────────────────────────────────
+
+/// Largest count the UI accepts; anything above is treated as a typing error.
+const double kMaxCashInput = 1000000000;
+
+/// Parses what the cashier typed. Null means "no valid number yet", so the
+/// close button stays disabled. There is no default of 0.
+double? parseCashInput(String? raw) {
+  if (raw == null) return null;
+  final cleaned = raw.replaceAll(',', '').trim();
+  if (cleaned.isEmpty) return null;
+  final v = double.tryParse(cleaned);
+  if (v == null || v.isNaN || v.isInfinite || v < 0 || v >= kMaxCashInput) {
+    return null;
+  }
+  return v;
+}
+
+enum CountClass { ok, zero, variance }
+
+int _cents(double v) => (v * 100).round();
+
+/// ok: equal to expected. zero: nothing counted (always confirmed, even when
+/// expected is also 0). variance: any other difference. Whole cents, so
+/// floating point noise never makes a correct count look different.
+CountClass classifyCount(double expected, double counted) {
+  final c = _cents(counted);
+  if (c == 0) return CountClass.zero;
+  return c == _cents(expected) ? CountClass.ok : CountClass.variance;
+}
+
+/// Counted minus expected, to the cent. Negative means short.
+double countVariance(double expected, double counted) =>
+    (_cents(counted) - _cents(expected)) / 100;
+
+/// A reason is required when the absolute variance is strictly greater than
+/// the threshold (exactly at the threshold needs none). A missing or invalid
+/// threshold uses 5.00. The threshold is in the business's own currency.
+bool varianceNeedsReason(double expected, double counted, double? threshold) {
+  final t =
+      (threshold == null ||
+              threshold.isNaN ||
+              threshold.isInfinite ||
+              threshold < 0)
+          ? 5.0
+          : threshold;
+  return (_cents(counted) - _cents(expected)).abs() > _cents(t);
+}
