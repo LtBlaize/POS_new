@@ -101,7 +101,7 @@
 | 3 | FP-057 Retention function deletes 30-day-old orders for every business | Permanent data loss if it is ever run. `cron.job` is empty (checked 2026-11-25), so it is not scheduled through cron; no DB function, repo file or deployed Edge Function name calls it (checked 2026-11-28); the deployed code of the three admin-* functions and any external scheduler are still unread | 3 |
 | 4 | FP-097 Failed report fetch shows zero sales | Owner makes decisions on false data | 3 |
 | 5 | FP-096 Shift vs report "sales" definitions differ | Daily totals can never reconcile | 3 |
-| 6 | FP-058 / FP-073 / FP-083 Stale open shifts and ineffective cash count | 23 shifts open over 24h, zero-count closes with no warning | 2 |
+| 6 | FP-058 / FP-073 / FP-083 Stale open shifts and ineffective cash count | 25 shifts open over 24h (2026-11-28 check), zero-count closes with no warning | 2 |
 | 7 | FP-114 CSV re-import overwrites stock and cost with defaults | Silent inventory corruption | 2 |
 | 8 | FP-047 / FP-049 / FP-052 / FP-012 Open business insert, owner-claim path, anon-callable function, PIN hashes readable by admins | Cheap to close, high risk to leave. **1.2 done (FP-052); 1.1 partial 2026-11-28** (register_business live, open insert policies still true) | 1 |
 | 9 | FP-130 / FP-005 / FP-182 Subscription enforcement off and admin console claims otherwise | Revenue leak plus misleading UI. Needs staged rollout, not a flag flip | 6 |
@@ -196,8 +196,8 @@ Phases 0 and 1 can overlap. Phases 2, 3 and 4 share code (shift tally, order mir
 |---|---|---|---|
 | 2.C0 / 2.C3 finish | Shift stamping: the database trigger and backfills are live, the app fix is committed but real devices are not on the new build | PARTIAL | Build rollout |
 | 1.1 finish | Drop the open `businesses_insert` and `configs_insert` policies | PARTIAL | Real devices on a build that calls `register_business` (checked 2026-11-28: they were not) |
-| 2.C1 | 25 shifts open over 24 h; Liriko reports wrong until its two shifts are closed | not started | D10 |
-| 2.C2 | Cash count has a default of 0.00 and no variance control | not started | D10 helps |
+| 2.C1 | 25 shifts open over 24 h; Liriko reports wrong until its two shifts are closed | code committed (6d3f3c6, f7580f2), device test pending | D10 |
+| 2.C2 | Cash count has a default of 0.00 and no variance control | code committed (ffd2a73, f7580f2), device test pending | D10 helps |
 | 1.4 | Platform admins can read staff PIN hashes | not started | none |
 | 1.6 | Role checks are mostly UI-only | not started | none; large (L) |
 | 2.B3 | One server-side void that fixes stock, credit, receipt and shift together | not started | D4 for the refund side only |
@@ -224,7 +224,7 @@ D2, D3, D4 and D10 were decided on 2026-12-01 and all four take the suggested de
 2. Have a manager close the two stale Liriko shifts (a678aeed, a5bb3df4) with a count (D10).
 3. D2, D3, D4 and D10 are answered (2026-12-01, suggested defaults). Answer D1 when you can, and D11 before 3.8.
 4. Set up staging (Task 0.5), because Tier 1 changes should run there first. Remember the finding from 0.6: staging needs the Supabase local stack or the `supabase/postgres` image, not stock Postgres.
-5. Start 2.C1 and 2.C2 together.
+5. Device test 2.C1, 2.C2 and 2.C3 on the test business, then close the two Liriko shifts (a678aeed, a5bb3df4) through the force-close dialog with a manager count.
 
 #### Customer web portal (analytics plus update, remove, enable, disable)
 
@@ -296,7 +296,7 @@ What can start now without risk: write down which roles see and change what (D13
 | Task | What to do | FP | Effort |
 |---|---|---|---|
 | 2.C0 | **VERIFY FIRST.** Run the S22/S23 queries to determine why orders get `shift_id = null` (the audit marks this root cause as undetermined). Do not rewrite shift stamping until this is known | 084, 128, 086 | S |
-| 2.C1 | **Stale shifts.** Clean up the 23 shifts open over 24 hours. Add a warning at a configurable age, and let a manager close another staff member's shift with a count and reason (D10) | 058, 032 | M |
+| 2.C1 | **Stale shifts.** Clean up the 25 shifts open over 24 hours. Add a warning at a configurable age, and let a manager close another staff member's shift with a count and reason (D10) | 058, 032 | M |
 | 2.C2 | **Cash count control.** Require an explicit count (no default `0.00`), confirm when the count is zero or far from expected, require a reason above a variance threshold | 073, 083 | S |
 | 2.C3 | **Shift stamping.** Fix `getOpenShift` so an offline-opened shift with a non-`pending` queue state is still found; after `adoptServerShift` re-stamp local orders; stamp sessions and payments consistently | 084, 062, 128, 001 | M |
 | 2.C4 | **Shift totals from one place.** Compute totals server-side with an RPC; the local tally becomes a labelled fallback. Include paid-but-cancelled orders explicitly (FP-079) | 085, 079 | L |
