@@ -56,6 +56,9 @@ class CurrentShiftNotifier extends AsyncNotifier<CashierShift?> {
   Future<CashierShift?> closeShift({
     required double actualCashCount,
     String? notes,
+    String? varianceReason,
+    bool zeroConfirmed = false,
+    double? varianceThreshold,
   }) async {
     final currentShift = state.value;
     if (currentShift == null) return null;
@@ -75,6 +78,9 @@ class CurrentShiftNotifier extends AsyncNotifier<CashierShift?> {
           shiftId: currentShift.id,
           actualCashCount: actualCashCount,
           notes: notes,
+          varianceReason: varianceReason,
+          zeroConfirmed: zeroConfirmed,
+          varianceThreshold: varianceThreshold,
         );
 
     state = const AsyncData(null);

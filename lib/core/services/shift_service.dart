@@ -282,6 +282,8 @@ class ShiftService {
     bool forced = false,
     String? forceReason,
     String? varianceReason,
+    bool zeroConfirmed = false,
+    double? varianceThreshold,
   }) async {
     final shift = await _getShiftById(shiftId);
     if (shift == null) throw Exception('Shift not found');
@@ -328,6 +330,26 @@ class ShiftService {
       creditsPaid: summary['credits_paid']!,
       expenses: expenses,
     );
+
+    // FP-073, FP-083: judge the count against the expected cash that is
+    // stored below, before anything is written.
+    final countKind = classifyCount(expectedAtClose, actualCashCount);
+    final needsZeroConfirm = countKind == CountClass.zero && !zeroConfirmed;
+    final reasonMissing =
+        (varianceReason ?? '').trim().isEmpty &&
+        countKind != CountClass.ok &&
+        varianceNeedsReason(
+          expectedAtClose,
+          actualCashCount,
+          varianceThreshold,
+        );
+    if (needsZeroConfirm || reasonMissing) {
+      throw CountNeedsConfirmation(
+        expected: expectedAtClose,
+        needsZeroConfirm: needsZeroConfirm,
+        needsReason: reasonMissing,
+      );
+    }
 
     final updates = {
       'status': 'closed',
@@ -411,9 +433,7 @@ class ShiftService {
 
   /// All open shifts of a business, oldest first (stale-shift banner, FP-058).
   /// Server first, local table when offline.
-  Future<List<CashierShift>> getOpenShiftsForBusiness(
-    String businessId,
-  ) async {
+  Future<List<CashierShift>> getOpenShiftsForBusiness(String businessId) async {
     if (_isOnline()) {
       try {
         final rows = await _supabase
@@ -783,7 +803,9 @@ class ShiftService {
             .limit(1)
             .timeout(_net);
         if (rows.isNotEmpty) return _shiftFromMap(rows.first);
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[Shift] server lookup of shift $shiftId failed: $e');
+      }
     }
     return null;
   }

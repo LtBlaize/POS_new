@@ -128,3 +128,20 @@ bool varianceNeedsReason(double expected, double counted, double? threshold) {
           : threshold;
   return (_cents(counted) - _cents(expected)).abs() > _cents(t);
 }
+
+/// Thrown by closeShift before anything is written, when the count needs an
+/// explicit zero confirmation or a variance reason (FP-073, FP-083). The caller
+/// asks the person, then closes again with the answer.
+class CountNeedsConfirmation implements Exception {
+  final double expected;
+  final bool needsZeroConfirm;
+  final bool needsReason;
+  const CountNeedsConfirmation({
+    required this.expected,
+    required this.needsZeroConfirm,
+    required this.needsReason,
+  });
+  @override
+  String toString() =>
+      'CountNeedsConfirmation(expected: $expected, zero: $needsZeroConfirm, reason: $needsReason)';
+}

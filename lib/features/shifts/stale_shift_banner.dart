@@ -106,6 +106,10 @@ class _ForceCloseDialog extends ConsumerStatefulWidget {
 class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
   final _countCtrl = TextEditingController();
   final _reasonCtrl = TextEditingController();
+  final _varianceCtrl = TextEditingController();
+  bool _zeroConfirmed = false;
+  CountNeedsConfirmation? _needs;
+  StaffMember? _approver;
   late final Future<CashierShift> _live;
   bool _busy = false;
   String? _error;
@@ -120,15 +124,12 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
   void dispose() {
     _countCtrl.dispose();
     _reasonCtrl.dispose();
+    _varianceCtrl.dispose();
     super.dispose();
   }
 
   /// Null until a valid, non-negative number is typed. Never defaults to 0.
-  double? get _count {
-    final v = double.tryParse(_countCtrl.text.replaceAll(',', '').trim());
-    if (v == null || v.isNaN || v.isInfinite || v < 0) return null;
-    return v;
-  }
+  double? get _count => parseCashInput(_countCtrl.text);
 
   Future<void> _submit() async {
     final count = _count;
@@ -141,18 +142,32 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
       setState(() => _error = 'Enter a reason for the force close.');
       return;
     }
+    final n = _needs;
+    if (n != null && n.needsZeroConfirm && !_zeroConfirmed) {
+      setState(() => _error = 'Confirm that the count is zero.');
+      return;
+    }
+    if (n != null && n.needsReason && _varianceCtrl.text.trim().isEmpty) {
+      setState(() => _error = 'Enter the reason for the difference.');
+      return;
+    }
     setState(() => _error = null);
 
     final audit = ref.read(auditServiceProvider);
     final service = ref.read(shiftServiceProvider);
     final shift = widget.shift;
+    final threshold =
+        ref.read(shiftSettingsProvider).valueOrNull?.varianceThreshold;
 
-    final approver = await requireManagerOverride(
-      context: context,
-      ref: ref,
-      action: 'Force close shift of ${shift.staffName}',
-    );
+    final approver =
+        _approver ??
+        await requireManagerOverride(
+          context: context,
+          ref: ref,
+          action: 'Force close shift of ${shift.staffName}',
+        );
     if (approver == null || !mounted) return;
+    _approver = approver;
 
     setState(() => _busy = true);
     try {
@@ -164,6 +179,12 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
         closedByStaffName: approver.name,
         forced: true,
         forceReason: reason,
+        varianceReason:
+            _varianceCtrl.text.trim().isEmpty
+                ? null
+                : _varianceCtrl.text.trim(),
+        zeroConfirmed: _zeroConfirmed,
+        varianceThreshold: threshold,
       );
       final expected = closed.expectedCashAtClose ?? 0;
       await audit.log(
@@ -184,7 +205,12 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
           'opened_at': shift.openedAt.toUtc().toIso8601String(),
           'expected_cash': expected,
           'counted_cash': count,
-          'variance': count - expected,
+          'variance': countVariance(expected, count),
+          'variance_reason':
+              _varianceCtrl.text.trim().isEmpty
+                  ? null
+                  : _varianceCtrl.text.trim(),
+          'zero_confirmed': _zeroConfirmed,
         },
       );
       if (!mounted) return;
@@ -193,6 +219,13 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
         ref.invalidate(currentShiftProvider);
       }
       Navigator.of(context).pop(true);
+    } on CountNeedsConfirmation catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _needs = e;
+        _busy = false;
+        _error = null;
+      });
     } catch (e) {
       debugPrint('[ShiftClose] force close failed: $e');
       if (!mounted) return;
@@ -254,6 +287,11 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
               TextField(
                 controller: _countCtrl,
                 enabled: !_busy,
+                onChanged:
+                    (_) => setState(() {
+                      _needs = null;
+                      _zeroConfirmed = false;
+                    }),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -275,6 +313,34 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
                   border: OutlineInputBorder(),
                 ),
               ),
+              if (_needs != null) ...[
+                const SizedBox(height: 12),
+                if (_needs!.needsZeroConfirm)
+                  CheckboxListTile(
+                    value: _zeroConfirmed,
+                    onChanged:
+                        _busy
+                            ? null
+                            : (v) =>
+                                setState(() => _zeroConfirmed = v ?? false),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      'Nothing was counted. Expected in drawer: '
+                      '${_num(_needs!.expected)}. I confirm the count is zero.',
+                    ),
+                  ),
+                if (_needs!.needsReason)
+                  TextField(
+                    controller: _varianceCtrl,
+                    enabled: !_busy,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Reason for the difference (required)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: 10),
                 Text(_error!, style: const TextStyle(color: Colors.red)),

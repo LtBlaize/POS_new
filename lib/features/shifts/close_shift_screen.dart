@@ -10,8 +10,16 @@ import '../../core/services/shift_service.dart';
 import '../../core/models/shift_report.dart';
 import 'widgets/shift_report_actions.dart';
 import '../auth/auth_provider.dart';
+import '../../core/providers/stale_shifts_provider.dart';
+import '../../core/services/audit_service.dart';
+import '../../core/services/shift_rules.dart';
 
 final _liveExpensesProvider = StateProvider<double>((ref) => 0);
+
+/// Amount with the symbol of the business's own currency code.
+String _money(String code, double v) =>
+    '${NumberFormat.simpleCurrency(name: code).currencySymbol}'
+    '${NumberFormat('#,##0.00').format(v)}';
 
 class CloseShiftScreen extends ConsumerStatefulWidget {
   final VoidCallback onShiftClosed;
@@ -28,7 +36,10 @@ class CloseShiftScreen extends ConsumerStatefulWidget {
 }
 
 class _CloseShiftScreenState extends ConsumerState<CloseShiftScreen> {
-  final _actualCashCtrl = TextEditingController(text: '0.00');
+  final _actualCashCtrl = TextEditingController();
+  final _reasonCtrl = TextEditingController();
+  bool _zeroConfirmed = false;
+  CountNeedsConfirmation? _needs;
   final _notesCtrl = TextEditingController();
   bool _loading = false;
   bool _confirming = false;
@@ -49,10 +60,105 @@ class _CloseShiftScreenState extends ConsumerState<CloseShiftScreen> {
     });
   }
 
-  double get _actualCash =>
-      double.tryParse(_actualCashCtrl.text.replaceAll(',', '')) ?? 0;
+  /// Null until a valid number is typed. There is no default of 0.
+  double? get _actualCash => parseCashInput(_actualCashCtrl.text);
+
+  String get _currency {
+    final b = ref.read(profileProvider).asData?.value?.business;
+    return b?.currency ?? 'PHP';
+  }
+
+  bool get _blocked {
+    final n = _needs;
+    if (n == null) return false;
+    if (n.needsZeroConfirm && !_zeroConfirmed) return true;
+    if (n.needsReason && _reasonCtrl.text.trim().isEmpty) return true;
+    return false;
+  }
+
+  List<Widget> _needsBlock() {
+    final n = _needs;
+    if (n == null) return const <Widget>[];
+    return [
+      if (n.needsZeroConfirm) ...[
+        CheckboxListTile(
+          value: _zeroConfirmed,
+          onChanged: (v) => setState(() => _zeroConfirmed = v ?? false),
+          activeColor: _accent,
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            'Nothing was counted. Expected in drawer: '
+            '${_money(_currency, n.expected)}. I confirm the count is zero.',
+            style: const TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (n.needsReason) ...[
+        TextField(
+          controller: _reasonCtrl,
+          onChanged: (_) => setState(() {}),
+          maxLines: 2,
+          style: const TextStyle(color: Colors.white, fontSize: 14),
+          decoration: InputDecoration(
+            labelText: 'Reason for the difference (required)',
+            labelStyle: const TextStyle(color: Colors.white54),
+            filled: true,
+            fillColor: _surface,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+      ],
+    ];
+  }
+
+  /// Audit row for every normal close, including small variances (FP-073).
+  Future<void> _auditCount(
+    AuditService audit,
+    CashierShift shift,
+    CashierShift closed,
+    String reason,
+  ) async {
+    final expected = closed.expectedCashAtClose ?? 0;
+    final counted = closed.actualCashCount ?? 0;
+    final variance = countVariance(expected, counted);
+    await audit.log(
+      actionType: AuditAction.shiftClose,
+      entityType: 'shift',
+      entityId: shift.id,
+      description:
+          'Shift of ${shift.staffName} closed, variance '
+          '${variance >= 0 ? '+' : ''}${variance.toStringAsFixed(2)}',
+      metadata: {
+        'forced': false,
+        'shift_id': shift.id,
+        'opened_by_staff_id': shift.staffId,
+        'opened_by_staff_name': shift.staffName,
+        'expected_cash': expected,
+        'counted_cash': counted,
+        'variance': variance,
+        'variance_reason': reason.isEmpty ? null : reason,
+        'zero_confirmed': _zeroConfirmed,
+        'currency': _currency,
+      },
+    );
+  }
 
   Future<void> _closeShift(CashierShift shift) async {
+    final count = _actualCash;
+    if (count == null) {
+      setState(() => _error = 'Enter the counted cash.');
+      return;
+    }
+    final audit = ref.read(auditServiceProvider);
+    final threshold =
+        ref.read(shiftSettingsProvider).valueOrNull?.varianceThreshold;
+    final reason = _reasonCtrl.text.trim();
     setState(() {
       _loading = true;
       _error = null;
@@ -61,15 +167,31 @@ class _CloseShiftScreenState extends ConsumerState<CloseShiftScreen> {
       final closed = await ref
           .read(currentShiftProvider.notifier)
           .closeShift(
-            actualCashCount: _actualCash,
+            actualCashCount: count,
+            varianceReason: reason.isEmpty ? null : reason,
+            zeroConfirmed: _zeroConfirmed,
+            varianceThreshold: threshold,
             notes:
                 _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
           );
+      if (closed != null) {
+        await _auditCount(audit, shift, closed, reason);
+      }
+      if (!mounted) return;
       setState(() {
         _closedShift = closed;
         _loading = false;
       });
+    } on CountNeedsConfirmation catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _needs = e;
+        _loading = false;
+        _confirming = true;
+      });
     } catch (e) {
+      debugPrint('[ShiftClose] close failed: $e');
+      if (!mounted) return;
       setState(() {
         _error = 'Failed to close shift. Try again.';
         _loading = false;
@@ -80,6 +202,7 @@ class _CloseShiftScreenState extends ConsumerState<CloseShiftScreen> {
   @override
   void dispose() {
     _actualCashCtrl.dispose();
+    _reasonCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
@@ -190,7 +313,13 @@ class _CloseShiftScreenState extends ConsumerState<CloseShiftScreen> {
                     liveExpenses: liveExpenses,
                     actualCashCtrl: _actualCashCtrl,
                     actualCash: _actualCash,
-                    onChanged: () => setState(() {}),
+                    currency: _currency,
+                    onChanged:
+                        () => setState(() {
+                          _zeroConfirmed = false;
+                          _needs = null;
+                          _confirming = false;
+                        }),
                   );
                 },
               ),
@@ -200,6 +329,7 @@ class _CloseShiftScreenState extends ConsumerState<CloseShiftScreen> {
                 builder: (context, ref, _) {
                   final liveExpenses = ref.watch(_liveExpensesProvider);
                   return _OverShortPreview(
+                    currency: _currency,
                     expectedCash:
                         shift.openingCash +
                         shift.cashSales +
@@ -260,6 +390,8 @@ class _CloseShiftScreenState extends ConsumerState<CloseShiftScreen> {
                   child: ElevatedButton(
                     onPressed:
                         _loading
+                            ? null
+                            : _actualCash == null
                             ? null
                             : () => setState(() => _confirming = true),
                     style: ElevatedButton.styleFrom(
@@ -329,6 +461,7 @@ class _CloseShiftScreenState extends ConsumerState<CloseShiftScreen> {
                           fontSize: 13,
                         ),
                       ),
+                      ..._needsBlock(),
                       const SizedBox(height: 16),
                       Row(
                         children: [
@@ -355,7 +488,9 @@ class _CloseShiftScreenState extends ConsumerState<CloseShiftScreen> {
                           Expanded(
                             child: ElevatedButton(
                               onPressed:
-                                  _loading ? null : () => _closeShift(shift),
+                                  (_loading || _blocked)
+                                      ? null
+                                      : () => _closeShift(shift),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: _accent,
                                 foregroundColor: Colors.white,
@@ -576,7 +711,8 @@ class _CashReconciliationCard extends StatelessWidget {
   final CashierShift shift;
   final double liveExpenses;
   final TextEditingController actualCashCtrl;
-  final double actualCash;
+  final double? actualCash;
+  final String currency;
   final VoidCallback onChanged;
 
   const _CashReconciliationCard({
@@ -585,6 +721,7 @@ class _CashReconciliationCard extends StatelessWidget {
     required this.actualCashCtrl,
     required this.actualCash,
     required this.onChanged,
+    required this.currency,
   });
 
   @override
@@ -661,7 +798,9 @@ class _CashReconciliationCard extends StatelessWidget {
                 Row(
                   children: [
                     Text(
-                      '₱',
+                      NumberFormat.simpleCurrency(
+                        name: currency,
+                      ).currencySymbol,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.4),
                         fontSize: 24,
@@ -718,16 +857,20 @@ class _CashReconciliationCard extends StatelessWidget {
 
 class _OverShortPreview extends StatelessWidget {
   final double expectedCash;
-  final double actualCash;
+  final double? actualCash;
+  final String currency;
 
   const _OverShortPreview({
+    required this.currency,
     required this.expectedCash,
     required this.actualCash,
   });
 
   @override
   Widget build(BuildContext context) {
-    final diff = actualCash - expectedCash;
+    final counted = actualCash;
+    if (counted == null) return const SizedBox.shrink();
+    final diff = countVariance(expectedCash, counted);
     final isOver = diff > 0;
     final isExact = diff == 0;
     final color =
@@ -771,7 +914,7 @@ class _OverShortPreview extends StatelessWidget {
             ),
           ),
           Text(
-            '${diff >= 0 ? '+' : ''}₱${NumberFormat('#,##0.00').format(diff.abs())}',
+            '${diff >= 0 ? '+' : ''}${_money(currency, diff.abs())}',
             style: TextStyle(
               color: color,
               fontSize: 22,
