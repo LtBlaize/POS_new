@@ -4,7 +4,6 @@
 // (FP-058, FP-032, decision D10). A shift is never closed silently: a manager
 // enters the counted cash and a reason, then confirms with their PIN.
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
