@@ -156,6 +156,45 @@ class LocalDbService {
     required Map<String, dynamic> server,
   }) => _write((d) async {
     await d.transaction((txn) async {
+      // 2.C3: everything stamped with the local shift id moves to the server
+      // shift, so no sale keeps the id of a shift that is deleted below.
+      final serverId = server['id'] as String?;
+      if (serverId != null && serverId != localId) {
+        await txn.update(
+          'orders',
+          {'shift_id': serverId},
+          where: 'shift_id = ?',
+          whereArgs: [localId],
+        );
+        await txn.update(
+          'samgyup_sessions',
+          {'shift_id': serverId},
+          where: 'shift_id = ?',
+          whereArgs: [localId],
+        );
+        final queued = await txn.query(
+          'sync_queue',
+          columns: ['id', 'payload'],
+          where:
+              "status IN ('pending','failed') AND operation != 'upsert_shift'",
+        );
+        for (final q in queued) {
+          try {
+            final payload = jsonDecode(q['payload'] as String);
+            if (payload is Map && payload['shift_id'] == localId) {
+              payload['shift_id'] = serverId;
+              await txn.update(
+                'sync_queue',
+                {'payload': jsonEncode(payload)},
+                where: 'id = ?',
+                whereArgs: [q['id']],
+              );
+            }
+          } on FormatException catch (e) {
+            debugPrint('[Shift] queue ${q['id']} payload not JSON, kept: $e');
+          }
+        }
+      }
       final local = await txn.query(
         'cashier_shifts',
         columns: ['status'],
@@ -269,7 +308,7 @@ class LocalDbService {
         "ALTER TABLE order_items ADD COLUMN discount_type TEXT NOT NULL DEFAULT 'fixed'",
       );
     }
-        if (!cols.contains('line_kind')) {
+    if (!cols.contains('line_kind')) {
       await db.execute(
         "ALTER TABLE order_items ADD COLUMN line_kind TEXT NOT NULL DEFAULT 'item'",
       );
@@ -1090,9 +1129,9 @@ class LocalDbService {
           )).isNotEmpty;
       if (hasStaff) {
         final cols =
-            (await db.rawQuery('PRAGMA table_info(staff_members)'))
-                .map((r) => r['name'] as String)
-                .toSet();
+            (await db.rawQuery(
+              'PRAGMA table_info(staff_members)',
+            )).map((r) => r['name'] as String).toSet();
         if (!cols.contains('auto_lock')) {
           await db.execute(
             'ALTER TABLE staff_members '
@@ -1106,9 +1145,9 @@ class LocalDbService {
       // FP-058: force-close columns. No try/catch on purpose (see v25): a
       // throw rolls the upgrade back and opening the DB fails loudly.
       final shiftCols =
-          (await db.rawQuery('PRAGMA table_info(cashier_shifts)'))
-              .map((r) => r['name'] as String)
-              .toSet();
+          (await db.rawQuery(
+            'PRAGMA table_info(cashier_shifts)',
+          )).map((r) => r['name'] as String).toSet();
       const newCols = {
         'closed_by_staff_id': 'TEXT',
         'closed_by_staff_name': 'TEXT',
@@ -1977,12 +2016,7 @@ class LocalDbService {
     return Future.wait(
       rows.map((row) async {
         final all = await _getOrderItems(d, row['id'] as String);
-        final kitchen =
-            all
-                .where(
-                  (i) => i.hasKitchenWork,
-                )
-                .toList();
+        final kitchen = all.where((i) => i.hasKitchenWork).toList();
         return _orderFromRow(row, kitchen);
       }),
     );
@@ -2206,7 +2240,7 @@ class LocalDbService {
     required String reason,
     required String voidedByStaffId,
     required String voidedByStaffName,
-        String? variantId,
+    String? variantId,
     int round = 1,
   }) => _write((d) async {
     final now = DateTime.now().toIso8601String();
@@ -2391,7 +2425,7 @@ class LocalDbService {
         'pin_hash': m.pinHash,
         'pin_salt': m.pinSalt,
         'is_active': m.isActive ? 1 : 0,
-'auto_lock': m.autoLock ? 1 : 0,
+        'auto_lock': m.autoLock ? 1 : 0,
         'synced_at': now,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
@@ -2422,7 +2456,7 @@ class LocalDbService {
               'pin_hash': m.pinHash,
               'pin_salt': m.pinSalt,
               'is_active': m.isActive ? 1 : 0,
-'auto_lock': m.autoLock ? 1 : 0,
+              'auto_lock': m.autoLock ? 1 : 0,
               'synced_at': now,
             }, conflictAlgorithm: ConflictAlgorithm.replace);
           }

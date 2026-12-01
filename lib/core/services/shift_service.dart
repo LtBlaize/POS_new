@@ -63,6 +63,12 @@ class ShiftService {
   }
 
   /// A shift opened offline that hasn't reached the server yet.
+  @visibleForTesting
+  Future<CashierShift?> pendingLocalOpenShiftForTest(
+    String businessId,
+    String staffId,
+  ) => _pendingLocalOpenShift(businessId, staffId);
+
   Future<CashierShift?> _pendingLocalOpenShift(
     String businessId,
     String staffId,
@@ -73,7 +79,8 @@ class ShiftService {
       SELECT * FROM cashier_shifts
       WHERE business_id = ? AND staff_id = ? AND status = 'open'
         AND id IN (SELECT record_id FROM sync_queue
-                   WHERE operation = 'upsert_shift' AND status = 'pending')
+                   WHERE operation = 'upsert_shift'
+                     AND status IN ('pending','failed'))
       ORDER BY opened_at DESC LIMIT 1
     ''',
       [businessId, staffId],
