@@ -222,7 +222,7 @@ D2, D3, D4 and D10 were decided on 2026-12-01 and all four take the suggested de
 #### First 7 days (in this order)
 
 1. Release the build that has the shift fix (commits 7e90949, 77e4b2c, 8dc0be8, 04d1c93), then re-run the check for orders with `shift_id` null and a cashier on sales after the rollout (expect 0).
-2. Have a manager close the two stale Liriko shifts (a678aeed, a5bb3df4) with a count (D10).
+2. Line up a manager to give a count for each remaining stale shift (18 open, see the S5b re-run row) so they are ready when the new build is on a real device (D10). The two Liriko shifts (a678aeed, a5bb3df4) were already closed 2026-11-28 and need nothing.
 3. D2, D3, D4 and D10 are answered (2026-12-01, suggested defaults). Answer D1 when you can, and D11 before 3.8.
 4. Set up staging (Task 0.5), because Tier 1 changes should run there first. Remember the finding from 0.6: staging needs the Supabase local stack or the `supabase/postgres` image, not stock Postgres.
 5. Device test 2.C1, 2.C2 and 2.C3 on the test business, then push, roll out the build and close the remaining stale shifts of the real businesses through the force-close dialog (see the S5b re-run row).
