@@ -7,6 +7,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/samgyup_service.dart';
+import '../../core/services/refill_request_service.dart';
 
 import '../../core/services/samgyup_repository.dart';
 import '../../core/services/samgyup_sync_service.dart';
@@ -94,6 +95,7 @@ class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
   @override
   Widget build(BuildContext context) {
     ref.watch(samgyupSyncProvider); // starts pull + realtime
+    ref.watch(refillRequestProvider); // starts QR refill requests
     return Column(
       children: [
         Padding(
