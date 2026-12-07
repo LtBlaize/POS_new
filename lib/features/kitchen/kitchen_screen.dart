@@ -94,6 +94,10 @@ class _KitchenDbNotifier extends AsyncNotifier<List<Order>> {
 
         final remoteIds = remote.map((o) => o.id).toSet();
         final unsynced = await local.getUnsyncedOrderIds();
+        final queued = await local.getOrderIdsWithPendingQueue();
+        final localById = {
+          for (final lo in await local.getActiveKitchenOrders(businessId)) lo.id: lo,
+        };
         final localOnly =
             (await local.getActiveKitchenOrders(businessId))
                 .where(
@@ -106,7 +110,14 @@ class _KitchenDbNotifier extends AsyncNotifier<List<Order>> {
           if (merged.containsKey(o.id)) {
             debugPrint('[Kitchen] DUPLICATE id ${o.id} #${o.orderNumber}');
           }
-          merged[o.id] = o; // remote wins
+          // Remote wins, except while this order still has changes waiting to sync:
+          // then Supabase is stale and the local copy is the newer one.
+          final localCopy = localById[o.id];
+          final useLocal =
+              localCopy != null &&
+              localCopy.items.isNotEmpty &&
+              (queued.contains(o.id) || unsynced.contains(o.id));
+          merged[o.id] = useLocal ? localCopy : o;
         }
         return merged.values.toList()
           ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
