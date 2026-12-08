@@ -14,6 +14,7 @@ import '../../../core/models/product_variant.dart';
 import '../../../core/providers/staff_provider.dart';
 import '../../../core/models/staff.dart';
 import '../../../core/services/image_storage_service.dart';
+import '../../../core/services/product_image_actions.dart';
 import '../../../core/services/local_db_service.dart';
 import '../../../core/services/sync_queue_service.dart';
 
@@ -323,8 +324,7 @@ class _AddProductDialogState extends ConsumerState<AddProductDialog> {
       if (_pickedImage != null) {
         await _processPickedImage(productId);
       } else if (imageWasRemoved) {
-        final local = ref.read(localDbServiceProvider);
-        await local.updateProductLocalImage(productId, null);
+        await removeProductImage(ref, productId);
       }
 
       await _saveVariants(client, productId);

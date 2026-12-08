@@ -7,6 +7,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -459,11 +460,33 @@ class SyncQueueService {
           },
         );
 
+      case 'remove_product_image':
+        await _client
+            .from('products')
+            .update({'image_url': null})
+            .eq('id', recordId);
+        final staleObjectPath = payload['object_path'] as String?;
+        if (staleObjectPath != null && staleObjectPath.isNotEmpty) {
+          try {
+            await _ref.read(imageStorageServiceProvider).delete(staleObjectPath);
+          } catch (e) {
+            debugPrint('[SyncQueue] remove_product_image: file not deleted: $e');
+          }
+        }
+
       case 'upload_product_image':
         final productId = recordId;
         final localPath = payload['local_path'] as String;
+        if (!await File(localPath).exists()) {
+          // The photo was removed or replaced after this upload was queued.
+          debugPrint('[SyncQueue] upload_product_image: file gone, skipping');
+          break;
+        }
         final bytes = await ProductImagePipeline.readLocalBytes(localPath);
-        final remotePath = '${payload['business_id']}/$productId.jpg';
+        final fileName = localPath.split(RegExp(r'[\\/]')).last;
+        final remoteName =
+            fileName.endsWith('.jpg') ? fileName : '$productId.jpg';
+        final remotePath = '${payload['business_id']}/$remoteName';
         final storage = _ref.read(imageStorageServiceProvider);
         final url = await storage.upload(bytes, remotePath);
 

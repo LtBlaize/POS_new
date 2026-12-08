@@ -85,8 +85,23 @@ class ProductImagePipeline {
       await imagesDir.create(recursive: true);
     }
 
-    final outPath = p.join(imagesDir.path, '$productId.jpg');
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final outPath = p.join(imagesDir.path, '${productId}_$stamp.jpg');
     await File(outPath).writeAsBytes(jpegBytes, flush: true);
+
+    // Remove older versions of this product's photo (and the old
+    // un-versioned {productId}.jpg) so the folder does not fill up.
+    await for (final entry in imagesDir.list()) {
+      if (entry is! File || entry.path == outPath) continue;
+      final name = p.basename(entry.path);
+      if (name == '$productId.jpg' || name.startsWith('${productId}_')) {
+        try {
+          await entry.delete();
+        } catch (_) {
+          // An old file that cannot be deleted is harmless.
+        }
+      }
+    }
 
     return outPath;
   }
