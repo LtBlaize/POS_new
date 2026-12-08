@@ -80,7 +80,7 @@ Each phase is one small change: new files first, then edits with a backup and `f
 - [x] Tests for the cache helper (temp directory, fake downloader). The widget has no test; the analyzer checks it and Phase 2 uses it.
 
 ### Phase 2: Show images on the POS screens (first visible result)
-- [ ] **Fix remove-photo first.** Removing a photo clears only the local path today, and `image_url` stays in Supabase. Once the grid shows images, the app would download the photo again and it would reappear. Removing must also clear `image_url` (Supabase and the local row).
+- [x] **Fix remove-photo first.** Removing a photo clears only the local path today, and `image_url` stays in Supabase. Once the grid shows images, the app would download the photo again and it would reappear. Removing must also clear `image_url` (Supabase and the local row).
 - [x] Product card (done on branch `feat/product-images`, not merged): the 75 px band at the top (category colour and icon) shows `ProductImage`, with the category icon as the fallback. The tap check mark and the quantity badge stay on top. `ProductCard` already reads the live product, so a new `localImagePath` shows when the list reloads.
 - [ ] Product card in the grid (`product_card.dart`).
 - [ ] Cart rows (`cart_panel.dart`).
@@ -95,10 +95,10 @@ Each phase is one small change: new files first, then edits with a backup and `f
 
 ### Phase 4: Staleness and cleanup fixes
 - [ ] Before editing `add_product_dialog.dart` (here and for the remove-photo fix), check whether `feat/qr-refill-requests` changes the same file: `git diff main...feat/qr-refill-requests --stat -- lib/features/inventory/widgets/add_product_dialog.dart`.
-- [ ] Versioned remote path (for example `{business_id}/{productId}_{timestamp}.jpg`) or a `?v=` on the URL.
-- [ ] Versioned local filename, or evict the old `FileImage` from `imageCache`, when a photo changes.
-- [ ] Delete the previous remote file after a successful replacement upload.
-- [ ] Define what "remove photo" does: clear `image_url`, delete the remote file, delete the local file.
+- [x] Versioned remote path (for example `{business_id}/{productId}_{timestamp}.jpg`) or a `?v=` on the URL.
+- [x] Versioned local filename, or evict the old `FileImage` from `imageCache`, when a photo changes.
+- [ ] Delete the previous remote file after a successful replacement upload. (Not done: after a replace the old file stays in the bucket. Needs the old URL at upload time.)
+- [x] Define what "remove photo" does: clear `image_url`, delete the remote file, delete the local file.
 - [x] Decided: do NOT delete photo files when a product is deactivated (it is a soft delete and can be restored). Revisit only if a hard delete is ever added.
 - [ ] If the queued upload finds its local file missing, fail with a clear message instead of retrying forever.
 
@@ -163,6 +163,7 @@ Each phase is one small change: new files first, then edits with a backup and `f
 
 - Kitchen status revert fix: committed as `5e4b6d8` on `main` and pushed. Waiting for the client to confirm that one-round orders now stay on "Preparing", and whether a card goes back to Pending only on orders with more than one round (the `deriveOrderStatus` rule).
 - Receipt customization screen (settings per business, live preview, locked required fields). Plan gating for it has not been checked yet.
+- Inventory: pressing the + stock button reloads the whole page. Cause not found yet. Clue from the debug log: after each realtime inventory change the product realtime channel closes and subscribes again, which suggests the product provider is rebuilt each time.
 - NexusAI executor wiring (separate project).
 
 ---
@@ -176,3 +177,4 @@ Each phase is one small change: new files first, then edits with a backup and `f
 - **Dec 8, 2026:** Phase 2 step 1: the product card shows the photo over the category icon (branch `feat/product-images`). Products without a photo look as before. Findings: the refill branch has the same remove-photo bug; cart rows and promo tiles are not done yet.
 - **Dec 8, 2026:** Product card edit committed on `feat/product-images` (`1e5bd4f`), analyzer clean, not merged to `main` yet, so a build from `main` shows no photos. Found that `ImageStorageService.delete()` is never used. Planned the remove-photo fix as a one-line dialog edit plus a new `remove_product_image` sync operation.
 - **Dec 8, 2026:** First on-screen test: the photo did not disappear after an update (remove vs replace not confirmed yet). Found the replace-photo refresh weakness in `ProductImage`, the shared ordering group for upload and remove, and that products are soft-deleted.
+- **Dec 8, 2026:** On-screen test: remove did not remove and replace did not change. Causes: remove cleared only the local path so `image_url` brought the photo back; replace reused the same file path and URL, and Flutter kept the old decoded image (my eviction did not work with `cacheWidth`). Fix: versioned local and cloud file names, `removeProductImage` helper plus `remove_product_image` sync op, upload skips a missing file. Not done: deleting the previous cloud file on replace.
