@@ -1,8 +1,9 @@
 // lib/features/shifts/stale_shift_banner.dart
 //
 // Stale shift warning on the POS screen and the manager force-close dialog
-// (FP-058, FP-032, decision D10). A shift is never closed silently: a manager
-// enters the counted cash and a reason, then confirms with their PIN.
+// (FP-058, FP-032, decision D10). A shift is never closed silently: the counted
+// cash and a reason are required. A manager then confirms with a PIN; a signed-in
+// owner already entered theirs at the lock screen and is not asked again.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -159,13 +160,16 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
     final threshold =
         ref.read(shiftSettingsProvider).valueOrNull?.varianceThreshold;
 
+    final active = ref.read(activeStaffProvider);
     final approver =
         _approver ??
-        await requireManagerOverride(
-          context: context,
-          ref: ref,
-          action: 'Force close shift of ${shift.staffName}',
-        );
+        (active?.role == StaffRole.owner
+            ? active
+            : await requireManagerOverride(
+              context: context,
+              ref: ref,
+              action: 'Force close shift of ${shift.staffName}',
+            ));
     if (approver == null || !mounted) return;
     _approver = approver;
 
@@ -239,6 +243,7 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
   @override
   Widget build(BuildContext context) {
     final shift = widget.shift;
+    final isOwner = ref.watch(activeStaffProvider)?.role == StaffRole.owner;
     final age = formatShiftAge(shiftAge(shift.openedAt, DateTime.now()));
     return AlertDialog(
       title: Text('Force close shift of ${shift.staffName}'),
@@ -363,7 +368,7 @@ class _ForceCloseDialogState extends ConsumerState<_ForceCloseDialog> {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                  : const Text('Manager PIN and close'),
+                  : Text(isOwner ? 'Close shift' : 'Manager PIN and close'),
         ),
       ],
     );

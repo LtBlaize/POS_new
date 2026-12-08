@@ -141,7 +141,11 @@ class POSScreen extends ConsumerWidget {
           ),
         },
       ),
-          if (!locked && !hasKitchenTab) const PosKitchenAlertListener(),
+          // Retail has no kitchen, so no new-order sound there.
+          if (!locked &&
+              !hasKitchenTab &&
+              ref.watch(businessTypeProvider)?.isRetail != true)
+            const PosKitchenAlertListener(),
         ],
       ),
     );
