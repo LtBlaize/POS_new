@@ -7,6 +7,7 @@ import '../../../../core/providers/cart_provider.dart';
 import '../../../../core/providers/product_provider.dart';
 import '../../../../core/providers/recipe_provider.dart';
 import '../../../../shared/widgets/app_colors.dart';
+import '../../../../shared/widgets/product_image.dart';
 import '../../dialogs/variant_picker_dialog.dart';
 import '../../../../core/models/promo.dart';
 
@@ -162,6 +163,9 @@ class _ProductCardState extends ConsumerState<ProductCard>
               i.product.id == 'promo_recipe_${widget.product.id}',
         )
         .fold(0, (sum, i) => sum + i.quantity);
+    final hasPhoto =
+        (liveProduct.localImagePath?.isNotEmpty ?? false) ||
+        (liveProduct.imageUrl?.isNotEmpty ?? false);
     final accent = _tileColorFor(
       liveProduct.category.isEmpty ? liveProduct.name : liveProduct.category,
     );
@@ -225,6 +229,32 @@ class _ProductCardState extends ConsumerState<ProductCard>
                         ),
                       ),
                     ),
+                    if (hasPhoto)
+                      Positioned.fill(
+                        child: ProductImage(
+                          localImagePath: liveProduct.localImagePath,
+                          imageUrl: liveProduct.imageUrl,
+                          cacheWidth: 300,
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(13),
+                          ),
+                          fallback: const SizedBox.shrink(),
+                        ),
+                      ),
+                    if (hasPhoto && _added)
+                      Positioned.fill(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.55),
+                            borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(13),
+                            ),
+                          ),
+                          child: const Center(
+                            child: Icon(Icons.check_rounded, color: Colors.white, size: 32),
+                          ),
+                        ),
+                      ),
                     if (inCart > 0)
                       Positioned(
                         top: 8,
