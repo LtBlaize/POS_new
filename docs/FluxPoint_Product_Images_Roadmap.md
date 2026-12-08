@@ -63,8 +63,8 @@ Each phase is one small change: new files first, then edits with a backup and `f
 - [x] Read `add_product_dialog.dart` 260-340. The save writes to Supabase directly, then saves the photo locally and queues the upload. Removing a photo clears only `local_image_path`.
 - [x] Read `product_card.dart` and `product_grid.dart`.
 - [x] Read `cart_provider.dart` 240-290, `cart_panel.dart` 340-400 and `_PromoCard` in `promo_grid.dart` 129-235. Regular cart items keep the whole `Product`, so `localImagePath` is there. Promo and recipe cart items are rebuilt with `Product.promo(... imageUrl: ...)` and lose `localImagePath`, so they can only use the URL.
-- [ ] Read `cart_panel.dart` 300-342 (what sits left of the product name in a cart row).
-- [ ] Read how `feat/qr-refill-requests` changes `add_product_dialog.dart` around photo save and remove.
+- [x] Read `cart_panel.dart` 300-342. A cart row is: quantity stepper, 10 px gap, then the name column. A thumbnail would go between the stepper and the name.
+- [x] Read the refill branch version of the dialog. It adds an offline save path (queues `upsert_product`, then `_processPickedImage`), but its online path still has the same remove-photo code (lines 470-480), so it does not fix the bug.
 - [x] Found `inventory_service.dart` at `lib/features/inventory/inventory_service.dart`. The comment near line 223 has not been read (low priority).
 - [x] `localDbServiceProvider` is in `lib/core/services/local_db_service.dart:53`.
 - [ ] Check in the Supabase dashboard: does the `product-images` bucket exist, is it public, what policies does it have?
@@ -76,11 +76,11 @@ Each phase is one small change: new files first, then edits with a backup and `f
 
 ### Phase 2: Show images on the POS screens (first visible result)
 - [ ] **Fix remove-photo first.** Removing a photo clears only the local path today, and `image_url` stays in Supabase. Once the grid shows images, the app would download the photo again and it would reappear. Removing must also clear `image_url` (Supabase and the local row).
-- [ ] Product card: the 75 px band at the top (category colour and icon) shows `ProductImage`, with the category icon as the fallback. The tap check mark and the quantity badge stay on top. `ProductCard` already reads the live product, so a new `localImagePath` shows when the list reloads.
+- [x] Product card (done on branch `feat/product-images`, not merged): the 75 px band at the top (category colour and icon) shows `ProductImage`, with the category icon as the fallback. The tap check mark and the quantity badge stay on top. `ProductCard` already reads the live product, so a new `localImagePath` shows when the list reloads.
 - [ ] Product card in the grid (`product_card.dart`).
 - [ ] Cart rows (`cart_panel.dart`).
 - [ ] Promo tiles (`promo_grid.dart`).
-- [ ] Product cards without an image must still look right (placeholder or text-only layout).
+- [ ] (Promo tiles have no way to set an image yet: the promo builder does not read or write `imageUrl`, so the promo tile edit waits for that.) Product cards without an image must still look right (placeholder or text-only layout).
 - [ ] Add/edit dialog preview switches to the same widget.
 
 ### Phase 3: Other devices
@@ -150,7 +150,7 @@ Each phase is one small change: new files first, then edits with a backup and `f
 4. Do kitchen devices or phones need product images, or only POS terminals?
 5. How are receipts printed (raw ESC/POS or PDF)? This decides the logo approach.
 6. ~~What does removing a photo do to `image_url` and the remote file today?~~ **Answered: only the local path is cleared. `image_url` and the remote file stay.**
-7. Fix remove-photo on `main` now (small merge-conflict risk with the refill branch), or after `feat/qr-refill-requests` is merged?
+7. Fix remove-photo now or after the refill branch is merged? The refill branch has the same bug and changes the dialog by about 155 lines, so a fix inside the dialog will conflict either way. Options: (a) wait until the refill branch is merged, then fix in the dialog; (b) put the fix lower down (clear `image_url` when `updateProductLocalImage(id, null)` runs, and queue a remote clear in the sync queue) so the dialog is not touched.
 
 ---
 
@@ -168,3 +168,4 @@ Each phase is one small change: new files first, then edits with a backup and `f
 - **Dec 8, 2026:** Phase 0 findings. Confirmed no POS screen draws product images. Confirmed `http`, `image` and `path_provider` are already dependencies, so no new package is needed. Added gaps 5 and 7 (remove-photo behaviour, missing local file at upload time). Marked the "images on the grid?" question as answered. Added the remaining Phase 0 reads.
 - **Dec 8, 2026:** Phase 0 reads of the dialog, product card, grid and provider. Confirmed removing a photo clears only the local path, so it must be fixed together with Phase 2 or removed photos would reappear. Confirmed the dialog on `main` is online-only and the offline product commits live on `feat/qr-refill-requests`. Changed the download design: cached copies are named by a hash of the URL, with no DB column.
 - **Dec 8, 2026:** Phase 1 added: `ProductImageCache` and `ProductImage` (new files, not used by any screen yet). The first version of the cache hung forever: `whenComplete(() => _inflight.remove(key))` returned the future it was building, so it waited on itself. The cache tests caught it (7 of 8 timed out); fixed with a block body. Promo tile layout: a 48 px header band with an icon and a PROMO badge. The refill branch changes `add_product_dialog.dart` by about 155 lines.
+- **Dec 8, 2026:** Phase 2 step 1: the product card shows the photo over the category icon (branch `feat/product-images`). Products without a photo look as before. Findings: the refill branch has the same remove-photo bug; cart rows and promo tiles are not done yet.
