@@ -37,6 +37,10 @@
 9. **The add/edit dialog on `main` needs the internet to save, and `feat/qr-refill-requests` changes the same file by about 155 lines (confirmed with `git diff --stat`).** A remove-photo fix on `main` is likely to conflict with it. `_save` writes to Supabase directly, then stores the photo locally. The offline add/edit product commits are on `feat/qr-refill-requests`, not on `main` (as of Dec 8), and probably touch this same file.
 10. **Layout facts for Phase 2.** The product card has a 75 px band with the category colour and icon, then the name and price. The grid is 2 to 6 columns at about 130 px each with an aspect ratio of 0.78, so an image tile is roughly 130 x 75 px. The 800 px source images are far bigger than that, so use `cacheWidth` (about 300) to save memory.
 11. **Remote photos are never deleted.** `ImageStorageService.delete()` is never called anywhere (confirmed by searching `lib/`; only `upload` is used, at `sync_queue_service.dart:467`). Removing a photo or deleting a product leaves the file in the bucket and, for remove-photo, the `image_url` on the product.
+12. **Replacing a photo may not refresh the card (suspected, in `ProductImage`).** The widget only re-checks the file in `initState` and when `localImagePath` or `imageUrl` change. A replaced photo keeps the same local path and the same public URL, so neither changes and the card can keep showing the old picture until it is rebuilt. Fix: also re-check the file modified time in `didUpdateWidget`.
+13. **Sync ordering needs no change.** `upload_product_image` and the planned `remove_product_image` both use the product id as record id, so they share the default conflict group `misc:<productId>` and replay in order; a dead entry blocks later ones for the same key.
+14. **Products are soft-deleted** (`is_active: false`, with `deactivate_product` / `restore_product` ops), so deleting a product must not delete its photo files; a restored product would lose its picture.
+15. **Testing note:** two FluxPoint instances on one PC share the same local database and both want port 8080 (`flutter run` reported the port in use). Close every other FluxPoint window before testing.
 
 ---
 
@@ -95,7 +99,7 @@ Each phase is one small change: new files first, then edits with a backup and `f
 - [ ] Versioned local filename, or evict the old `FileImage` from `imageCache`, when a photo changes.
 - [ ] Delete the previous remote file after a successful replacement upload.
 - [ ] Define what "remove photo" does: clear `image_url`, delete the remote file, delete the local file.
-- [ ] Delete remote and local files when a product is deleted.
+- [x] Decided: do NOT delete photo files when a product is deactivated (it is a soft delete and can be restored). Revisit only if a hard delete is ever added.
 - [ ] If the queued upload finds its local file missing, fail with a clear message instead of retrying forever.
 
 ### Phase 5: Supabase side
@@ -171,3 +175,4 @@ Each phase is one small change: new files first, then edits with a backup and `f
 - **Dec 8, 2026:** Phase 1 added: `ProductImageCache` and `ProductImage` (new files, not used by any screen yet). The first version of the cache hung forever: `whenComplete(() => _inflight.remove(key))` returned the future it was building, so it waited on itself. The cache tests caught it (7 of 8 timed out); fixed with a block body. Promo tile layout: a 48 px header band with an icon and a PROMO badge. The refill branch changes `add_product_dialog.dart` by about 155 lines.
 - **Dec 8, 2026:** Phase 2 step 1: the product card shows the photo over the category icon (branch `feat/product-images`). Products without a photo look as before. Findings: the refill branch has the same remove-photo bug; cart rows and promo tiles are not done yet.
 - **Dec 8, 2026:** Product card edit committed on `feat/product-images` (`1e5bd4f`), analyzer clean, not merged to `main` yet, so a build from `main` shows no photos. Found that `ImageStorageService.delete()` is never used. Planned the remove-photo fix as a one-line dialog edit plus a new `remove_product_image` sync operation.
+- **Dec 8, 2026:** First on-screen test: the photo did not disappear after an update (remove vs replace not confirmed yet). Found the replace-photo refresh weakness in `ProductImage`, the shared ordering group for upload and remove, and that products are soft-deleted.
