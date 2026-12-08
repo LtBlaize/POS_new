@@ -1,6 +1,6 @@
 # FluxPoint Product Images Roadmap
 
-**Created:** December 8, 2026 | **Last updated:** December 8, 2026 (Phase 0 findings)
+**Created:** December 8, 2026 | **Last updated:** December 8, 2026 (Phase 0 reads done)
 **Repo:** `C:\Code\POS_new` (GitHub: LtBlaize/POS_new)
 **Goal:** Every product can have an image. The image shows on the POS even offline, uses little database space, and keeps cloud bandwidth low.
 
@@ -30,10 +30,12 @@
 2. **Cart items carry `imageUrl`** (`cart_provider.dart:285`) but nothing displays it. Promo tiles are the same (`cart_provider.dart:249`, `promo_provider.dart`).
 3. **Other devices never get the file.** A product that syncs down has `image_url` but no `local_image_path`, and nothing downloads it.
 4. **Stale image risk.** The local file is always `{productId}.jpg` and the remote path is always `{business_id}/{productId}.jpg` with `upsert: true`. After a replacement, Flutter's image cache or an HTTP/CDN cache can keep showing the old picture because the path never changes.
-5. **Removing a photo is only half done (to verify).** `add_product_dialog.dart:327` calls `updateProductLocalImage(productId, null)`, which clears the local path only. It is not yet known whether `image_url` is cleared or the remote file deleted. Read lines 260-340.
+5. **Removing a photo is only half done (confirmed).** `add_product_dialog.dart:327` calls `updateProductLocalImage(productId, null)`, which clears the local path only. Confirmed by reading lines 313-328: nothing clears `image_url` or deletes the remote file, so the next sync brings the URL back.
 6. **The bucket is not in a migration.** The only `image_url` hits in migrations are the two table columns in the baseline. The bucket was probably made in the dashboard, so a rebuilt project would have no bucket and no access policies.
 7. **A missing local file breaks the upload.** The queued upload reads `local_path` from disk. If the file is gone (cleared app data, a different device), the queue entry fails and keeps retrying or dead-letters.
 8. **No plan limits** on how many images a business can store.
+9. **The add/edit dialog on `main` needs the internet to save.** `_save` writes to Supabase directly, then stores the photo locally. The offline add/edit product commits are on `feat/qr-refill-requests`, not on `main` (as of Dec 8), and probably touch this same file.
+10. **Layout facts for Phase 2.** The product card has a 75 px band with the category colour and icon, then the name and price. The grid is 2 to 6 columns at about 130 px each with an aspect ratio of 0.78, so an image tile is roughly 130 x 75 px. The 800 px source images are far bigger than that, so use `cacheWidth` (about 300) to save memory.
 
 ---
 
@@ -43,7 +45,7 @@
 - **The local file is the source of truth for display.** The cloud URL is only used to fetch the file once per device.
 - **Display order:** local file if it exists, then download from `imageUrl` once and cache it, then placeholder icon.
 - **One widget everywhere:** `ProductImage`. No screen calls `Image.network` for product photos.
-- **Download with the existing `http` package** and save under `product_images/`. No `cached_network_image` dependency.
+- **Download with the existing `http` package** into `image_cache/{hash of URL}.jpg`. The URL decides the file name, so a new URL is a new file (no stale copy) and no database column is needed for downloaded copies. A photo picked on this device still uses `local_image_path`. No `cached_network_image` dependency.
 - **Keep the 800 px / q75 pipeline.** Use `cacheWidth` when displaying small tiles so memory stays low. Add a 300 px thumbnail later only if memory or egress becomes a problem.
 - **Same widget for promos** (`promo.imageUrl`).
 - **Receipt logo is separate.** One black-and-white bitmap per business, not a product photo.
@@ -54,22 +56,25 @@
 
 Each phase is one small change: new files first, then edits with a backup and `flutter analyze`, committed on its own so it can be reverted.
 
-### Phase 0: Verify (read-only) - mostly done
+### Phase 0: Verify (read-only) - done except the items marked open
 - [x] Find every place product images are drawn. Result: only the add/edit dialog.
 - [x] Check image packages. Result: `http`, `image`, `path_provider` present.
 - [x] Read the save flow (`_processPickedImage`) and `updateProductLocalImage`.
-- [ ] Read `add_product_dialog.dart` 260-340 (save order and what removing a photo does).
-- [ ] Read `product_card.dart`, `product_grid.dart`, the product row in `cart_panel.dart`, and the tile in `promo_grid.dart` (layouts, to decide where the image goes).
-- [ ] Find `inventory_service.dart` (it is not in `lib/core/services/`) and check the comment near line 223 about re-reading `local_image_path`.
-- [ ] Find the import path of `localDbServiceProvider`.
+- [x] Read `add_product_dialog.dart` 260-340. The save writes to Supabase directly, then saves the photo locally and queues the upload. Removing a photo clears only `local_image_path`.
+- [x] Read `product_card.dart` and `product_grid.dart`.
+- [ ] Read `cart_provider.dart` 240-290 (does `localImagePath` survive into cart items?), the product row in `cart_panel.dart` (lines 340-400) and `_PromoCard` in `promo_grid.dart` (lines 129-230).
+- [x] Found `inventory_service.dart` at `lib/features/inventory/inventory_service.dart`. The comment near line 223 has not been read (low priority).
+- [x] `localDbServiceProvider` is in `lib/core/services/local_db_service.dart:53`.
 - [ ] Check in the Supabase dashboard: does the `product-images` bucket exist, is it public, what policies does it have?
 
 ### Phase 1: `ProductImage` widget and cache helper (new files only)
-- [ ] `lib/core/services/product_image_cache.dart`: `ensureLocalFile(productId, imageUrl)` downloads once with `http` into `product_images/`, writes the path with `updateProductLocalImage`, returns the path. Guard against duplicate downloads of the same product at once.
-- [ ] `lib/shared/widgets/product_image.dart`: takes `localImagePath`, `imageUrl`, `productId`, `size`. Local file, then cached download, then placeholder. Uses `cacheWidth`.
+- [ ] `lib/core/services/product_image_cache.dart`: `ProductImageCache.fileForUrl(url)` downloads once with `http` into `image_cache/{hash of url}.jpg` (no DB write), shares one download between callers, and does not retry a failed URL for 60 seconds.
+- [ ] `lib/shared/widgets/product_image.dart`: takes `localImagePath`, `imageUrl`, `fallback`, `fit`, `cacheWidth`, `borderRadius`. Fills the space it is given. Local file, then cached download, then fallback. Evicts the in-memory copy when the local file changes, which fixes the stale picture after a replacement.
 - [ ] Tests with a temp directory and a fake downloader.
 
 ### Phase 2: Show images on the POS screens (first visible result)
+- [ ] **Fix remove-photo first.** Removing a photo clears only the local path today, and `image_url` stays in Supabase. Once the grid shows images, the app would download the photo again and it would reappear. Removing must also clear `image_url` (Supabase and the local row).
+- [ ] Product card: the 75 px band at the top (category colour and icon) shows `ProductImage`, with the category icon as the fallback. The tap check mark and the quantity badge stay on top. `ProductCard` already reads the live product, so a new `localImagePath` shows when the list reloads.
 - [ ] Product card in the grid (`product_card.dart`).
 - [ ] Cart rows (`cart_panel.dart`).
 - [ ] Promo tiles (`promo_grid.dart`).
@@ -82,6 +87,7 @@ Each phase is one small change: new files first, then edits with a backup and `f
 - [ ] Consider a setting to skip downloads on mobile data.
 
 ### Phase 4: Staleness and cleanup fixes
+- [ ] Before editing `add_product_dialog.dart` (here and for the remove-photo fix), check whether `feat/qr-refill-requests` changes the same file: `git diff main...feat/qr-refill-requests --stat -- lib/features/inventory/widgets/add_product_dialog.dart`.
 - [ ] Versioned remote path (for example `{business_id}/{productId}_{timestamp}.jpg`) or a `?v=` on the URL.
 - [ ] Versioned local filename, or evict the old `FileImage` from `imageCache`, when a photo changes.
 - [ ] Delete the previous remote file after a successful replacement upload.
@@ -141,7 +147,8 @@ Each phase is one small change: new files first, then edits with a backup and `f
 3. Which plan should get product photos, and what should the per-plan cap be?
 4. Do kitchen devices or phones need product images, or only POS terminals?
 5. How are receipts printed (raw ESC/POS or PDF)? This decides the logo approach.
-6. What does removing a photo do to `image_url` and the remote file today?
+6. ~~What does removing a photo do to `image_url` and the remote file today?~~ **Answered: only the local path is cleared. `image_url` and the remote file stay.**
+7. Fix remove-photo on `main` now (small merge-conflict risk with the refill branch), or after `feat/qr-refill-requests` is merged?
 
 ---
 
@@ -157,3 +164,4 @@ Each phase is one small change: new files first, then edits with a backup and `f
 
 - **Dec 8, 2026:** Roadmap created (commit `24cc2fa` on `main`, not pushed yet).
 - **Dec 8, 2026:** Phase 0 findings. Confirmed no POS screen draws product images. Confirmed `http`, `image` and `path_provider` are already dependencies, so no new package is needed. Added gaps 5 and 7 (remove-photo behaviour, missing local file at upload time). Marked the "images on the grid?" question as answered. Added the remaining Phase 0 reads.
+- **Dec 8, 2026:** Phase 0 reads of the dialog, product card, grid and provider. Confirmed removing a photo clears only the local path, so it must be fixed together with Phase 2 or removed photos would reappear. Confirmed the dialog on `main` is online-only and the offline product commits live on `feat/qr-refill-requests`. Changed the download design: cached copies are named by a hash of the URL, with no DB column.
