@@ -4,8 +4,6 @@ import 'dart:convert';
 import 'package:file_saver/file_saver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 import 'inventory_service.dart';
 import 'stock_report.dart';
 
@@ -17,7 +15,8 @@ class InventoryExportService {
   final Ref _ref;
   InventoryExportService(this._ref);
 
-  Future<void> exportToCsv() async {
+  /// Returns a path when the file was saved on a phone, otherwise null.
+  Future<String?> exportToCsv() async {
     final entries = _ref.read(inventoryProvider).entries;
 
     final buffer = StringBuffer();
@@ -57,13 +56,9 @@ class InventoryExportService {
         ext: 'csv',
         mimeType: MimeType.csv,
       );
+      return null;
     } else if (Platform.isAndroid || Platform.isIOS) {
-      await FileSaver.instance.saveFile(
-        name: fileName,
-        bytes: bytes,
-        ext: 'csv',
-        mimeType: MimeType.csv,
-      );
+      return _saveAs(fileName, bytes);
     } else {
       // Desktop — save to downloads folder
       final dir =
@@ -72,11 +67,23 @@ class InventoryExportService {
               : '${Platform.environment['HOME']}/Downloads';
       final file = File('$dir/$fileName.csv');
       await file.writeAsBytes(bytes);
+      return file.path;
     }
   }
 
-  /// Low stock or out of stock list. Phones open the share sheet (savedTo is
-  /// null); desktop saves to Downloads and returns the file path.
+  /// Opens the phone's "Save" screen so the user can pick Downloads or any
+  /// other folder. Returns null if they cancel.
+  Future<String?> _saveAs(String fileName, Uint8List bytes) {
+    return FileSaver.instance.saveAs(
+      name: fileName,
+      bytes: bytes,
+      ext: 'csv',
+      mimeType: MimeType.csv,
+    );
+  }
+
+  /// Low stock or out of stock list. Phones open the "Save" screen; desktop
+  /// saves to Downloads. savedTo is null if nothing was reported as saved.
   Future<({int count, String? savedTo})> exportStockReport({
     required bool outOfStock,
   }) async {
@@ -100,13 +107,7 @@ class InventoryExportService {
       return (count: rows.length, savedTo: null);
     }
     if (Platform.isAndroid || Platform.isIOS) {
-      final temp = await getTemporaryDirectory();
-      final file = File('${temp.path}/$fileName.csv');
-      await file.writeAsBytes(bytes, flush: true);
-      await Share.shareXFiles([
-        XFile(file.path, mimeType: 'text/csv'),
-      ], subject: fileName);
-      return (count: rows.length, savedTo: null);
+      return (count: rows.length, savedTo: await _saveAs(fileName, bytes));
     }
     final dir =
         Platform.isWindows

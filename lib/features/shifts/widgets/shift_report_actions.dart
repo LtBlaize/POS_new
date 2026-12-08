@@ -66,7 +66,7 @@ class _ShiftReportActionsState extends State<ShiftReportActions> {
 
   Future<void> _savePdf() => _run('save', () async {
     final path = await ShiftReportService.savePdf(widget.data);
-    return 'PDF saved: $path';
+    return path == null ? null : 'PDF saved: $path';
   });
 
   Future<void> _printPdf() => _run('pdf', () async {

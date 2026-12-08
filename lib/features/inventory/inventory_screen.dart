@@ -956,8 +956,8 @@ class _ExportButtonState extends ConsumerState<_ExportButton> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await ref.read(exportServiceProvider).exportToCsv();
-      if (mounted) {
+      final savedTo = await ref.read(exportServiceProvider).exportToCsv();
+      if (mounted && savedTo != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Inventory exported to CSV'),
@@ -987,14 +987,12 @@ class _ExportButtonState extends ConsumerState<_ExportButton> {
       final result = await ref
           .read(exportServiceProvider)
           .exportStockReport(outOfStock: outOfStock);
-      if (mounted) {
+      if (mounted && (result.count == 0 || result.savedTo != null)) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               result.count == 0
                   ? '$label: no items, nothing to download'
-                  : result.savedTo == null
-                  ? '$label list ready (${result.count})'
                   : '$label list (${result.count}) saved: ${result.savedTo}',
             ),
             backgroundColor: AppColors.success,

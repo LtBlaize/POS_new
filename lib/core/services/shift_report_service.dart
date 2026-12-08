@@ -1,7 +1,9 @@
 // lib/core/services/shift_report_service.dart
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_saver/file_saver.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -113,9 +115,18 @@ class ShiftReportService {
     return doc.save();
   }
 
-  /// Saves the PDF; returns where it went.
-  static Future<String> savePdf(ShiftReportData d) async {
+  /// Saves the PDF; returns where it went. Phones open the "Save" screen so the
+  /// user can pick Downloads; null means nothing was reported as saved.
+  static Future<String?> savePdf(ShiftReportData d) async {
     final bytes = await buildPdf(d);
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      return FileSaver.instance.saveAs(
+        name: _fileName(d),
+        bytes: bytes,
+        ext: 'pdf',
+        mimeType: MimeType.pdf,
+      );
+    }
     return FileSaver.instance.saveFile(
       name: _fileName(d),
       bytes: bytes,
