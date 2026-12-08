@@ -34,7 +34,7 @@
 6. **The bucket is not in a migration.** The only `image_url` hits in migrations are the two table columns in the baseline. The bucket was probably made in the dashboard, so a rebuilt project would have no bucket and no access policies.
 7. **A missing local file breaks the upload.** The queued upload reads `local_path` from disk. If the file is gone (cleared app data, a different device), the queue entry fails and keeps retrying or dead-letters.
 8. **No plan limits** on how many images a business can store.
-9. **The add/edit dialog on `main` needs the internet to save.** `_save` writes to Supabase directly, then stores the photo locally. The offline add/edit product commits are on `feat/qr-refill-requests`, not on `main` (as of Dec 8), and probably touch this same file.
+9. **The add/edit dialog on `main` needs the internet to save, and `feat/qr-refill-requests` changes the same file by about 155 lines (confirmed with `git diff --stat`).** A remove-photo fix on `main` is likely to conflict with it. `_save` writes to Supabase directly, then stores the photo locally. The offline add/edit product commits are on `feat/qr-refill-requests`, not on `main` (as of Dec 8), and probably touch this same file.
 10. **Layout facts for Phase 2.** The product card has a 75 px band with the category colour and icon, then the name and price. The grid is 2 to 6 columns at about 130 px each with an aspect ratio of 0.78, so an image tile is roughly 130 x 75 px. The 800 px source images are far bigger than that, so use `cacheWidth` (about 300) to save memory.
 
 ---
@@ -62,15 +62,17 @@ Each phase is one small change: new files first, then edits with a backup and `f
 - [x] Read the save flow (`_processPickedImage`) and `updateProductLocalImage`.
 - [x] Read `add_product_dialog.dart` 260-340. The save writes to Supabase directly, then saves the photo locally and queues the upload. Removing a photo clears only `local_image_path`.
 - [x] Read `product_card.dart` and `product_grid.dart`.
-- [ ] Read `cart_provider.dart` 240-290 (does `localImagePath` survive into cart items?), the product row in `cart_panel.dart` (lines 340-400) and `_PromoCard` in `promo_grid.dart` (lines 129-230).
+- [x] Read `cart_provider.dart` 240-290, `cart_panel.dart` 340-400 and `_PromoCard` in `promo_grid.dart` 129-235. Regular cart items keep the whole `Product`, so `localImagePath` is there. Promo and recipe cart items are rebuilt with `Product.promo(... imageUrl: ...)` and lose `localImagePath`, so they can only use the URL.
+- [ ] Read `cart_panel.dart` 300-342 (what sits left of the product name in a cart row).
+- [ ] Read how `feat/qr-refill-requests` changes `add_product_dialog.dart` around photo save and remove.
 - [x] Found `inventory_service.dart` at `lib/features/inventory/inventory_service.dart`. The comment near line 223 has not been read (low priority).
 - [x] `localDbServiceProvider` is in `lib/core/services/local_db_service.dart:53`.
 - [ ] Check in the Supabase dashboard: does the `product-images` bucket exist, is it public, what policies does it have?
 
 ### Phase 1: `ProductImage` widget and cache helper (new files only)
-- [ ] `lib/core/services/product_image_cache.dart`: `ProductImageCache.fileForUrl(url)` downloads once with `http` into `image_cache/{hash of url}.jpg` (no DB write), shares one download between callers, and does not retry a failed URL for 60 seconds.
-- [ ] `lib/shared/widgets/product_image.dart`: takes `localImagePath`, `imageUrl`, `fallback`, `fit`, `cacheWidth`, `borderRadius`. Fills the space it is given. Local file, then cached download, then fallback. Evicts the in-memory copy when the local file changes, which fixes the stale picture after a replacement.
-- [ ] Tests with a temp directory and a fake downloader.
+- [x] `lib/core/services/product_image_cache.dart`: `ProductImageCache.fileForUrl(url)` downloads once with `http` into `image_cache/{hash of url}.jpg` (no DB write), shares one download between callers, and does not retry a failed URL for 60 seconds.
+- [x] `lib/shared/widgets/product_image.dart`: takes `localImagePath`, `imageUrl`, `fallback`, `fit`, `cacheWidth`, `borderRadius`. Fills the space it is given. Local file, then cached download, then fallback. Evicts the in-memory copy when the local file changes, which fixes the stale picture after a replacement.
+- [x] Tests for the cache helper (temp directory, fake downloader). The widget has no test; the analyzer checks it and Phase 2 uses it.
 
 ### Phase 2: Show images on the POS screens (first visible result)
 - [ ] **Fix remove-photo first.** Removing a photo clears only the local path today, and `image_url` stays in Supabase. Once the grid shows images, the app would download the photo again and it would reappear. Removing must also clear `image_url` (Supabase and the local row).
@@ -165,3 +167,4 @@ Each phase is one small change: new files first, then edits with a backup and `f
 - **Dec 8, 2026:** Roadmap created (commit `24cc2fa` on `main`, not pushed yet).
 - **Dec 8, 2026:** Phase 0 findings. Confirmed no POS screen draws product images. Confirmed `http`, `image` and `path_provider` are already dependencies, so no new package is needed. Added gaps 5 and 7 (remove-photo behaviour, missing local file at upload time). Marked the "images on the grid?" question as answered. Added the remaining Phase 0 reads.
 - **Dec 8, 2026:** Phase 0 reads of the dialog, product card, grid and provider. Confirmed removing a photo clears only the local path, so it must be fixed together with Phase 2 or removed photos would reappear. Confirmed the dialog on `main` is online-only and the offline product commits live on `feat/qr-refill-requests`. Changed the download design: cached copies are named by a hash of the URL, with no DB column.
+- **Dec 8, 2026:** Phase 1 added: `ProductImageCache` and `ProductImage` (new files, not used by any screen yet). The first version of the cache hung forever: `whenComplete(() => _inflight.remove(key))` returned the future it was building, so it waited on itself. The cache tests caught it (7 of 8 timed out); fixed with a block body. Promo tile layout: a 48 px header band with an icon and a PROMO badge. The refill branch changes `add_product_dialog.dart` by about 155 lines.
