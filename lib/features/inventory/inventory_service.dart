@@ -175,8 +175,18 @@ class InventoryNotifier extends StateNotifier<InventoryState> {
     try {
       final cached = await _local.getProducts(_businessId);
       if (cached.isNotEmpty) {
+        final threshold =
+            _ref.read(businessConfigProvider)?.lowStockThreshold ?? 5;
         state = state.copyWith(
-          entries: cached.map((p) => InventoryEntry(product: p)).toList(),
+          entries:
+              cached
+                  .map(
+                    (p) => InventoryEntry(
+                      product: p,
+                      lowStockThreshold: threshold,
+                    ),
+                  )
+                  .toList(),
           loading: true,
           isOffline: !_isOnline,
         );

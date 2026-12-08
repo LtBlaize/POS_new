@@ -885,6 +885,43 @@ class ShiftService {
     }
   }
 
+  /// Newest closed shift of this cashier, for reprinting. Reads this device as
+  /// well as the server, because a shift closed offline may not be there yet.
+  Future<CashierShift?> lastClosedShift({
+    required String businessId,
+    required String staffId,
+  }) async {
+    final d = await _db.db;
+    final rows = await d.query(
+      'cashier_shifts',
+      where: "business_id = ? AND staff_id = ? AND status = 'closed'",
+      whereArgs: [businessId, staffId],
+      orderBy: 'closed_at DESC',
+      limit: 1,
+    );
+    final found = rows.map(_shiftFromMap).toList();
+
+    if (_isOnline()) {
+      try {
+        found.addAll(
+          await getShiftHistory(
+            businessId: businessId,
+            staffId: staffId,
+          ).timeout(_net),
+        );
+      } catch (e) {
+        debugPrint('[Shift] last closed shift lookup failed: $e');
+      }
+    }
+
+    final closed =
+        found
+            .where((s) => s.status == ShiftStatus.closed && s.closedAt != null)
+            .toList()
+          ..sort((a, b) => b.closedAt!.compareTo(a.closedAt!));
+    return closed.isEmpty ? null : closed.first;
+  }
+
   // ── Mappers ────────────────────────────────────────────────────────────────
 
   CashierShift _shiftFromMap(Map<String, dynamic> r) => CashierShift(

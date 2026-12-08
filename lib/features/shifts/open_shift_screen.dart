@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../core/providers/shift_provider.dart';
 import '../../core/providers/staff_provider.dart'; // ← ADD
+import 'widgets/last_shift_report_card.dart';
 
 class OpenShiftScreen extends ConsumerStatefulWidget {
   final VoidCallback onShiftOpened;
@@ -179,6 +180,9 @@ class _OpenShiftScreenState extends ConsumerState<OpenShiftScreen> {
                     style: TextStyle(color: _dim, fontSize: 12, height: 1.6),
                   ),
                 ),
+
+                // Reprint the previous shift report.
+                const LastShiftReportCard(),
               ],
             ),
           ),

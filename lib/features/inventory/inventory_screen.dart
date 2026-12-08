@@ -129,7 +129,9 @@ class _ProductsTab extends ConsumerWidget {
     final isOwnerUser = ref.watch(activeStaffProvider)?.role == StaffRole.owner;
     final showRemoved = isOwnerUser && ref.watch(_showRemovedProvider);
 
-    if (inventoryState.loading) {
+    // Full-page spinner only on the first load. Background refreshes (after a
+    // stock change) keep the list on screen, so the scroll position stays.
+    if (inventoryState.loading && inventoryState.entries.isEmpty) {
       return const Scaffold(
         backgroundColor: AppColors.surface,
         body: Center(child: CircularProgressIndicator()),
@@ -178,6 +180,13 @@ class _ProductsTab extends ConsumerWidget {
       backgroundColor: AppColors.surface,
       body: Column(
         children: [
+          SizedBox(
+            height: 2,
+            child:
+                inventoryState.loading
+                    ? const LinearProgressIndicator(minHeight: 2)
+                    : null,
+          ),
           // ── Header ────────────────────────────────────────────────
           Container(
             color: Colors.white,
@@ -970,8 +979,80 @@ class _ExportButtonState extends ConsumerState<_ExportButton> {
     }
   }
 
+  Future<void> _exportStock({required bool outOfStock}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final label = outOfStock ? 'Out of stock' : 'Low stock';
+    try {
+      final result = await ref
+          .read(exportServiceProvider)
+          .exportStockReport(outOfStock: outOfStock);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.count == 0
+                  ? '$label: no items, nothing to download'
+                  : result.savedTo == null
+                  ? '$label list ready (${result.count})'
+                  : '$label list (${result.count}) saved: ${result.savedTo}',
+            ),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Export failed: $e'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isRetail = ref.watch(businessTypeProvider)?.isRetail ?? false;
+    if (isRetail) {
+      return PopupMenuButton<String>(
+        tooltip: 'Download',
+        enabled: !_busy,
+        icon:
+            _busy
+                ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+                : const Icon(
+                  Icons.download_outlined,
+                  size: 18,
+                  color: AppColors.textSecondary,
+                ),
+        onSelected: (value) {
+          switch (value) {
+            case 'all':
+              _onPressed();
+            case 'low':
+              _exportStock(outOfStock: false);
+            case 'out':
+              _exportStock(outOfStock: true);
+          }
+        },
+        itemBuilder:
+            (_) => const [
+              PopupMenuItem(value: 'all', child: Text('All products')),
+              PopupMenuItem(value: 'low', child: Text('Low stock list')),
+              PopupMenuItem(value: 'out', child: Text('Out of stock list')),
+            ],
+      );
+    }
+
     return Tooltip(
       message: 'Export to CSV',
       child: IconButton(
