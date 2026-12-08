@@ -1194,7 +1194,7 @@ class LocalDbService {
               description = excluded.description,
               price = excluded.price,
               image_url = excluded.image_url,
-              local_image_path = COALESCE(excluded.local_image_path, products.local_image_path),
+              local_image_path = CASE WHEN excluded.image_url IS products.image_url THEN COALESCE(excluded.local_image_path, products.local_image_path) ELSE excluded.local_image_path END,
               barcode = excluded.barcode,
               sku = excluded.sku,
               track_inventory = excluded.track_inventory,
