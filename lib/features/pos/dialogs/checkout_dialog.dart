@@ -1,4 +1,5 @@
 // lib/features/pos/dialogs/checkout_dialog.dart
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1332,7 +1333,7 @@ class _CheckoutHeader extends StatelessWidget {
               ),
               if (tableNumber != null)
                 Text(
-                  'Table $tableNumber',
+                  tableLabel(tableNumber),
                   style: TextStyle(
                     color: CheckoutTheme.mint,
                     fontSize: 11,

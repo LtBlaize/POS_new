@@ -9,6 +9,7 @@
 // pull-merge); the countdown itself is recomputed every second from the
 // clock events, so it never drifts and costs no queries.
 
+import 'package:fluxpoint/shared/table_label.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -258,8 +259,8 @@ class _SamgyupAlertStripState extends ConsumerState<SamgyupAlertStrip>
                   const SizedBox(width: 6),
                   Text(
                     a.snap.kind == TableTimerKind.overtime
-                        ? 'Table ${a.name}  overtime +${a.snap.over.inMinutes}m'
-                        : 'Table ${a.name}  ${_fmt(a.snap.left)} left',
+                        ? '${tableLabel(a.name)}  overtime +${a.snap.over.inMinutes}m'
+                        : '${tableLabel(a.name)}  ${_fmt(a.snap.left)} left',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,

@@ -1,4 +1,5 @@
 // lib/features/tables/floor_plan_view.dart
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'table_provider.dart';
@@ -213,7 +214,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
                 Padding(
                   padding: const EdgeInsets.all(14),
                   child: Text(
-                    'Table ${table.name}',
+                    tableLabel(table.name),
                     style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
@@ -308,7 +309,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
     if (!mounted) return;
     if (row == null) {
       _toast(
-        'No open order found for Table ${table.name} (needs a connection).',
+        'No open order found for ${tableLabel(table.name)} (needs a connection).',
       );
       return;
     }
@@ -333,7 +334,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
     if (!mounted) return;
     if (row == null) {
       _toast(
-        'No open order found for Table ${table.name} (needs a connection).',
+        'No open order found for ${tableLabel(table.name)} (needs a connection).',
       );
       return;
     }

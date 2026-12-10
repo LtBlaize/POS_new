@@ -4,6 +4,7 @@
 // Dedicated kitchen devices (DeviceRole.kitchen) use the LAN stream.
 // Falls back to Supabase polling when LAN is disconnected.
 
+import 'package:fluxpoint/shared/table_label.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -968,7 +969,7 @@ class _KitchenOrderCardState extends ConsumerState<_KitchenOrderCard> {
       final n = ref.read(tableProvider).tableNameForUuid(tableId);
       base =
           n != null
-              ? 'TABLE $n'
+              ? tableLabel(n).toUpperCase()
               : 'TABLE …${tableId.substring(tableId.length - 6)}';
     } else {
       base = switch (o.orderType) {

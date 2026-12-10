@@ -1,4 +1,5 @@
 // lib/features/orders/orders_screen.dart
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import 'package:fluxpoint/features/auth/manager_override_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -804,7 +805,7 @@ class _OrderCard extends ConsumerWidget {
   String _whereLabel(WidgetRef ref, Order o) {
     if (o.tableId != null) {
       final n = ref.read(tableProvider).tableNameForUuid(o.tableId!);
-      return n != null ? 'Table $n' : 'Table';
+      return n != null ? tableLabel(n) : 'Table';
     }
     final restaurant = ref.read(featureManagerProvider).isRestaurantMode;
     return switch (o.orderType) {

@@ -1,3 +1,4 @@
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/order.dart';
 
@@ -21,7 +22,7 @@ class OpenTab {
 
   String get label =>
       tableName != null
-          ? 'Table $tableName'
+          ? tableLabel(tableName)
           : (customerName?.isNotEmpty == true
               ? customerName!
               : 'Walk-in ticket');

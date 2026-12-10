@@ -1,4 +1,5 @@
 // lib/features/pos/widgets/restaurant_receipt_view.dart
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/models/order.dart';
 import '../../../../core/models/order_payment.dart';
@@ -350,7 +351,7 @@ class RestaurantReceiptView extends StatelessWidget {
                             const SizedBox(width: 5),
                             Text(
                               tableNumber != null
-                                  ? 'Table $tableNumber'
+                                  ? tableLabel(tableNumber)
                                   : roomName!,
                               style: const TextStyle(
                                 color: _gold,

@@ -4,6 +4,7 @@
 // walk-in items. Tapping a free table starts a session; tapping a busy table
 // opens its live session sheet.
 
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/samgyup_service.dart';
@@ -49,7 +50,7 @@ class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
           context: context,
           builder:
               (ctx) => AlertDialog(
-                title: Text('Table ${table.name}'),
+                title: Text(tableLabel(table.name)),
                 content: const Text(
                   'This session\u0027s order was cancelled, so it can\u0027t '
                   'be paid. Close the session and free the table?',
