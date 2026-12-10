@@ -19,6 +19,7 @@
 // NOTE: late arrivals (addGuestPackage) share the session clock, exactly as
 // samgyup_clock.dart computes it (one clock, overtime per guest package).
 
+import 'package:fluxpoint/shared/table_label.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -224,11 +225,11 @@ class SamgyupService {
 
     final tables = _ref.read(tableProvider);
     final tableId = tables.uuidForTable(tableName);
-    if (tableId == null) throw SamgyupException('Table $tableName not found.');
+    if (tableId == null) throw SamgyupException('${tableLabel(tableName)} not found.');
     final entry = tables.tables.where((t) => t.name == tableName).firstOrNull;
     if (entry?.status == TableStatus.occupied ||
         await _repo.openSessionForTable(tableId) != null) {
-      throw SamgyupException('Table $tableName is already in use.');
+      throw SamgyupException('${tableLabel(tableName)} is already in use.');
     }
 
     final sessionId = const Uuid().v4();
@@ -272,7 +273,7 @@ class SamgyupService {
       if (e.toString().contains('orders_one_open_per_table_uidx')) {
         unawaited(_ref.read(tableProvider.notifier).refresh());
         throw SamgyupException(
-          'Table $tableName was just opened on another device. '
+          '${tableLabel(tableName)} was just opened on another device. '
           'Tap it again to see the running session.',
         );
       }
@@ -320,7 +321,7 @@ class SamgyupService {
     await _afterWrite(sessionId);
     _audit(
       AuditAction.samgyupSession,
-      'Started Samgyup session at Table $tableName '
+      'Started Samgyup session at ${tableLabel(tableName)} '
       '(${gps.fold<int>(0, (s, g) => s + g.headCount)} guests)',
       sessionId,
       {

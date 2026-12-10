@@ -1,4 +1,5 @@
 // lib/features/orders/orders_screen.dart
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import 'package:fluxpoint/features/auth/manager_override_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -804,7 +805,7 @@ class _OrderCard extends ConsumerWidget {
   String _whereLabel(WidgetRef ref, Order o) {
     if (o.tableId != null) {
       final n = ref.read(tableProvider).tableNameForUuid(o.tableId!);
-      return n != null ? 'Table $n' : 'Table';
+      return n != null ? tableLabel(n) : 'Table';
     }
     final restaurant = ref.read(featureManagerProvider).isRestaurantMode;
     return switch (o.orderType) {
@@ -1151,12 +1152,35 @@ class _ReprintButtonState extends ConsumerState<_ReprintButton> {
               receipt: receipt,
               order: widget.order,
               onPrint: () async {
+                // Same receipt as after payment: combined items, the table,
+                // and the amounts saved on the receipt when it was paid.
+                final o = widget.order;
+                final tableName = o.tableId == null
+                    ? null
+                    : ref.read(tableProvider).tableNameForUuid(o.tableId!);
+                final savedName = (receipt['business_name'] as String?)?.trim();
+                final business =
+                    ref.read(profileProvider).asData?.value?.business;
                 await ThermalPrintService.printReceipt(
-                  order: widget.order,
+                  order: o.copyWith(
+                    items: mergeForReceipt(o.items),
+                    referenceNumber:
+                        o.referenceNumber ??
+                        receipt['reference_number'] as String?,
+                  ),
                   tendered:
-                      widget.order.amountTendered ?? widget.order.totalAmount,
-                  change: widget.order.changeAmount ?? 0.0,
-                  businessName: receipt['business_name'] as String? ?? '',
+                      (receipt['amount_tendered'] as num?)?.toDouble() ??
+                      o.amountTendered ??
+                      o.totalAmount,
+                  change:
+                      (receipt['change_amount'] as num?)?.toDouble() ??
+                      o.changeAmount ??
+                      0.0,
+                  businessName:
+                      (savedName?.isNotEmpty ?? false)
+                          ? savedName!
+                          : (business?.name ?? 'My Business'),
+                  tableNumber: tableName,
                 );
                 await receiptService.markReprinted(receipt['id'] as String);
               },
@@ -1535,12 +1559,16 @@ class _PrintBillButtonState extends ConsumerState<_PrintBillButton> {
     setState(() => _loading = true);
     try {
       final profile = ref.read(profileProvider).asData?.value;
-      final businessName = profile?.fullName ?? 'Restaurant';
+      final business = profile?.business;
+      final o = widget.order;
 
       await ThermalPrintService.printBill(
-        order: widget.order,
-        businessName: businessName,
-        is58mm: false,
+        order: o.copyWith(items: mergeForReceipt(o.items)),
+        businessName: business?.name ?? 'My Business',
+        businessAddress: business?.address,
+        tableNumber: o.tableId == null
+            ? null
+            : ref.read(tableProvider).tableNameForUuid(o.tableId!),
       );
 
       if (mounted) {

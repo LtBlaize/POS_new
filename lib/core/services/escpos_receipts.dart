@@ -3,6 +3,7 @@
 // Builds ESC/POS bytes with esc_pos_utils_plus (already in your pubspec).
 // 58mm paper, Font A = 32 chars per line. Uses "PHP" instead of the peso sign,
 // since PC437 (the printer's default code page) has no peso glyph.
+import 'package:fluxpoint/shared/table_label.dart';
 import 'dart:typed_data';
 
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
@@ -94,7 +95,7 @@ class EscPosReceipts {
     if (tableNumber != null) {
       b.addAll(
         g.text(
-          'TABLE $tableNumber',
+          tableLabel(tableNumber).toUpperCase(),
           styles: const PosStyles(
             align: PosAlign.center,
             bold: true,

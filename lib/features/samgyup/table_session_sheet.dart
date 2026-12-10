@@ -8,6 +8,7 @@
 // All business rules stay in SamgyupService; this file only collects input
 // and shows state. Source is ASCII-only on purpose (peso sign is \u20B1).
 
+import 'package:fluxpoint/shared/table_label.dart';
 import 'dart:async';
 
 
@@ -373,7 +374,7 @@ class _StartSessionSheetState extends ConsumerState<_StartSessionSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Start table ${widget.tableName}',
+              'Start ${tableLabel(widget.tableName)}',
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 12),
@@ -720,7 +721,7 @@ class _TableSessionSheetState extends ConsumerState<_TableSessionSheet> {
             children: [
               Expanded(
                 child: Text(
-                  'Table ${widget.tableName}',
+                  tableLabel(widget.tableName),
                   style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,

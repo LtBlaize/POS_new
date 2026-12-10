@@ -1,6 +1,7 @@
 // lib/core/services/checkout_service.dart
 // ignore_for_file: unused_element
 
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/order.dart';
@@ -208,7 +209,7 @@ class CheckoutService {
         );
         if (tableUuid == null && _isOnline) {
           return CheckoutResult.error(
-            'Could not find Table $selectedTableName.',
+            'Could not find ${tableLabel(selectedTableName)}.',
           );
         }
       }
@@ -231,7 +232,7 @@ class CheckoutService {
       } catch (e) {
         if (e.toString().contains('orders_one_open_per_table_uidx')) {
           return CheckoutResult.error(
-            'Table ${selectedTableName ?? ''} was just opened on another '
+            '${tableLabel(selectedTableName ?? '')} was just opened on another '
             'device. Open its tab from the floor plan to add items.',
           );
         }

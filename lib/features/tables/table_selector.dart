@@ -1,3 +1,4 @@
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'table_provider.dart';
@@ -94,7 +95,7 @@ class _TableSelectorState extends ConsumerState<TableSelector> {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    selected == null ? 'Select table' : 'Table $selected',
+                    selected == null ? 'Select table' : tableLabel(selected),
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,

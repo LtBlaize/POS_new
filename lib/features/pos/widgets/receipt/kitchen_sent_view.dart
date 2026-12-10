@@ -1,4 +1,5 @@
 // lib/features/pos/widgets/kitchen_sent_view.dart
+import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/models/order.dart';
 import '../../../../shared/widgets/app_colors.dart';
@@ -91,7 +92,7 @@ class KitchenSentView extends StatelessWidget {
                           ),
                           const SizedBox(width: 5),
                           Text(
-                            'Table $tableId',
+                            tableLabel(tableId),
                             style: const TextStyle(
                               color: _gold,
                               fontSize: 13,
