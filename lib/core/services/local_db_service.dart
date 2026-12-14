@@ -1176,37 +1176,41 @@ class LocalDbService {
     final batch = d.batch();
     final now = DateTime.now().toIso8601String();
     for (final p in products) {
-      // Raw upsert (not a plain replace) so local_image_path survives a
-      // cloud sync — Product.fromMap from Supabase never carries it, and
-      // a blind replace would wipe the cached photo on every refresh.
+      // Insert-if-missing, then update. Not "ON CONFLICT DO UPDATE": that
+      // needs SQLite 3.24, and Android 10 and older ship an earlier one, so
+      // the product cache could never be written there.
+      // Not a plain replace either: local_image_path has to survive a cloud
+      // sync, because Product.fromMap from Supabase never carries it.
       batch.rawInsert(
         '''
-            INSERT INTO products (
-              id, business_id, category_id, name, description, price,
-              image_url, local_image_path, barcode, sku, track_inventory,
-              stock_quantity, is_available, is_active, category_name, synced_at,
-              send_to_kitchen
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-              business_id = excluded.business_id,
-              category_id = excluded.category_id,
-              name = excluded.name,
-              description = excluded.description,
-              price = excluded.price,
-              image_url = excluded.image_url,
-              local_image_path = CASE WHEN excluded.image_url IS products.image_url THEN COALESCE(excluded.local_image_path, products.local_image_path) ELSE excluded.local_image_path END,
-              barcode = excluded.barcode,
-              sku = excluded.sku,
-              track_inventory = excluded.track_inventory,
-              stock_quantity = excluded.stock_quantity,
-              is_available = excluded.is_available,
-              is_active = excluded.is_active,
-              category_name = excluded.category_name,
-              synced_at = excluded.synced_at,
-              send_to_kitchen = excluded.send_to_kitchen
+            INSERT OR IGNORE INTO products (id, business_id, name, price, synced_at)
+            VALUES (?, ?, ?, ?, ?)
+          ''',
+        [p.id, p.businessId, p.name, p.price, now],
+      );
+      // Right-hand sides see the row as it was before this update.
+      batch.rawUpdate(
+        '''
+            UPDATE products SET
+              business_id = ?,
+              category_id = ?,
+              name = ?,
+              description = ?,
+              price = ?,
+              local_image_path = CASE WHEN ? IS image_url THEN COALESCE(?, local_image_path) ELSE ? END,
+              image_url = ?,
+              barcode = ?,
+              sku = ?,
+              track_inventory = ?,
+              stock_quantity = ?,
+              is_available = ?,
+              is_active = ?,
+              category_name = ?,
+              synced_at = ?,
+              send_to_kitchen = ?
+            WHERE id = ?
           ''',
         [
-          p.id,
           p.businessId,
           p.categoryId,
           p.name,
@@ -1214,6 +1218,8 @@ class LocalDbService {
           p.price,
           p.imageUrl,
           p.localImagePath,
+          p.localImagePath,
+          p.imageUrl,
           p.barcode,
           p.sku,
           p.trackInventory ? 1 : 0,
@@ -1223,6 +1229,7 @@ class LocalDbService {
           p.category,
           now,
           p.sendToKitchen ? 1 : 0,
+          p.id,
         ],
       );
     }

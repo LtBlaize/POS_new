@@ -11,6 +11,7 @@ import '../../core/services/samgyup_service.dart';
 
 import '../../core/services/samgyup_repository.dart';
 import '../../core/services/samgyup_sync_service.dart';
+import '../../core/services/refill_request_processor.dart';
 import '../tables/floor_plan_view.dart';
 import '../tables/table_provider.dart';
 import 'table_session_sheet.dart';
@@ -96,6 +97,7 @@ class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
   @override
   Widget build(BuildContext context) {
     ref.watch(samgyupSyncProvider); // starts pull + realtime
+    ref.watch(refillRequestProcessorProvider); // QR refills -> kitchen
     return Column(
       children: [
         Padding(

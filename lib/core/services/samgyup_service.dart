@@ -613,19 +613,30 @@ class SamgyupService {
   Future<RefillResult> refillBatch({
     required String sessionId,
     required List<RefillLine> lines,
+    /// True for a QR request: it may arrive while the screen is PIN locked,
+    /// so it is recorded against the staff member who opened the session.
+    bool fromGuest = false,
   }) => _serial(
     sessionId,
-    () => _refillBatch(sessionId: sessionId, lines: lines),
+    () => _refillBatch(
+      sessionId: sessionId,
+      lines: lines,
+      fromGuest: fromGuest,
+    ),
   );
 
   Future<RefillResult> _refillBatch({
     required String sessionId,
     required List<RefillLine> lines,
+    required bool fromGuest,
   }) async {
     if (lines.isEmpty) throw const SamgyupException('Nothing to send.');
     final session = await _openSession(sessionId);
     final orderId = _orderIdOf(session);
-    final staff = _staff();
+    final staffId =
+        fromGuest
+            ? (_ref.read(activeStaffProvider)?.id ?? session.staffId)
+            : _staff().id;
     final clock = computeClock(await _repo.clockEvents(sessionId), _now());
     if (clock.startedAt == null || clock.stopped) {
       throw const SamgyupException(
@@ -685,7 +696,7 @@ class SamgyupService {
             variantId: l.variant?.id,
             productName: l.product.name,
             quantity: l.quantity,
-            staffId: staff.id,
+            staffId: staffId,
             createdAt: _now(),
           ),
         );

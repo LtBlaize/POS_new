@@ -44,17 +44,25 @@ final productListProvider = StreamProvider<List<Product>>((ref) async* {
   /// and returns the merged list.
   Future<List<Product>> fetchAll() async {
     // 1. Fetch products
-    final rows = await client
-        .from('products')
-        .select('*, categories(name)')
-        .eq('business_id', businessId)
-        .eq('is_active', true)
-        .order('name');
+    // Paged: the server returns at most 1000 rows per request, and anything
+    // missing from this list is hidden from the local cache below.
+    const pageSize = 1000;
+    final rows = <dynamic>[];
+    while (true) {
+      final page = await client
+          .from('products')
+          .select('*, categories(name)')
+          .eq('business_id', businessId)
+          .eq('is_active', true)
+          .order('name')
+          .order('id')
+          .range(rows.length, rows.length + pageSize - 1);
+      rows.addAll(page as List);
+      if (page.length < pageSize) break;
+    }
 
     final products =
-        (rows as List)
-            .map((m) => Product.fromMap(m as Map<String, dynamic>))
-            .toList();
+        rows.map((m) => Product.fromMap(m as Map<String, dynamic>)).toList();
 
     await local.upsertProducts(products);
     // Products removed on another device are no longer returned by the
