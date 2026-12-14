@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/samgyup.dart';
+import '../utils/session_bill_plan.dart';
 import 'local_db_service.dart';
 
 /// Bumped after every local Samgyup write and every pull merge. Providers
@@ -179,6 +180,73 @@ class SamgyupRepository {
       orderBy: 'created_at',
     );
     return rows.map(Refill.fromMap).toList();
+  }
+
+  /// The session a bill belongs to: the first bill (session.order_id) or a
+  /// follow-up bill (orders.samgyup_session_id). Null for any other order.
+  Future<SamgyupSession?> sessionForBill(String orderId) async {
+    final direct = await sessionForOrder(orderId);
+    if (direct != null) return direct;
+    final d = await _local.db;
+    final rows = await d.query(
+      'orders',
+      columns: ['samgyup_session_id'],
+      where: 'id = ?',
+      whereArgs: [orderId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final sid = rows.first['samgyup_session_id'] as String?;
+    return sid == null ? null : sessionById(sid);
+  }
+
+  /// Every bill of a session that this device has, oldest first.
+  Future<List<SessionBill>> billsForSession(SamgyupSession s) async {
+    final d = await _local.db;
+    final rows = await d.rawQuery(
+      'SELECT id, paid_at, status, total_amount, created_at FROM orders '
+      'WHERE id = ? OR samgyup_session_id = ? ORDER BY created_at',
+      [s.orderId ?? '', s.id],
+    );
+    return [
+      for (final r in rows)
+        SessionBill(
+          id: r['id'] as String,
+          paid: r['paid_at'] != null,
+          cancelled: r['status'] == 'cancelled',
+          totalCents: (((r['total_amount'] as num?) ?? 0) * 100).round(),
+          createdAt: DateTime.parse(r['created_at'] as String),
+        ),
+    ];
+  }
+
+  /// Order number of a local order, for display. Null if not on this device.
+  Future<int?> orderNumberOf(String orderId) async {
+    final d = await _local.db;
+    final rows = await d.query(
+      'orders',
+      columns: ['order_number'],
+      where: 'id = ?',
+      whereArgs: [orderId],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : (rows.first['order_number'] as num).toInt();
+  }
+
+  /// Guest package ids that already have an overtime line on ANY bill of the
+  /// session (so overtime is never charged twice across bills).
+  Future<Set<String>> overtimeGuestPackageIdsForSession(
+    SamgyupSession s,
+  ) async {
+    final d = await _local.db;
+    final rows = await d.rawQuery(
+      "SELECT DISTINCT guest_package_id AS g FROM order_items "
+      "WHERE order_id IN (SELECT id FROM orders "
+      "WHERE id = ? OR samgyup_session_id = ?) "
+      "AND line_kind = 'overtime' AND guest_package_id IS NOT NULL",
+      [s.orderId ?? '', s.id],
+    );
+    return rows.map((r) => r['g'] as String).toSet();
   }
 
   /// Guest package ids that already have an overtime line on the order.

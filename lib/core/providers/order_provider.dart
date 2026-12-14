@@ -387,6 +387,7 @@ class OrderService {
     String? cashierId,
     OrderType orderType = OrderType.walkIn,
     String? customerName,
+    String? samgyupSessionId,
   }) async {
     _requireAccess();
     // One id for the whole attempt, so an online try that fails halfway
@@ -410,6 +411,7 @@ class OrderService {
           cashierId: cashierId,
           orderType: orderType,
           customerName: customerName,
+          samgyupSessionId: samgyupSessionId,
         );
       } catch (e) {
         if (!isNetworkError(e)) rethrow;
@@ -432,6 +434,7 @@ class OrderService {
       cashierId: cashierId,
       orderType: orderType,
       customerName: customerName,
+      samgyupSessionId: samgyupSessionId,
     );
   }
 
@@ -448,6 +451,7 @@ class OrderService {
     String? cashierId,
     OrderType orderType = OrderType.walkIn,
     String? customerName,
+    String? samgyupSessionId,
   }) async {
     final subtotal = items.fold<double>(0, (s, i) => s + i.total);
     final taxAmount = subtotal * taxRate;
@@ -470,6 +474,7 @@ class OrderService {
           'tip_amount': tipAmount,
           'total_amount': totalAmount,
           'notes': notes,
+          if (samgyupSessionId != null) 'samgyup_session_id': samgyupSessionId,
           ...(await AppInfo.orderStamp()),
         })
         .select()
@@ -531,6 +536,7 @@ class OrderService {
     String? cashierId,
     OrderType orderType = OrderType.walkIn,
     String? customerName,
+    String? samgyupSessionId,
   }) async {
     final subtotal = items.fold<double>(0, (s, i) => s + i.total);
     final taxAmount = subtotal * taxRate;
@@ -557,6 +563,7 @@ class OrderService {
       totalAmount: totalAmount,
       notes: notes,
       createdAt: now,
+      samgyupSessionId: samgyupSessionId,
       items: items,
     );
 
@@ -589,6 +596,7 @@ class OrderService {
         'total_amount': totalAmount,
         'notes': notes,
         'created_at': now.toUtc().toIso8601String(),
+        if (samgyupSessionId != null) 'samgyup_session_id': samgyupSessionId,
         ...(await AppInfo.orderStamp()),
         'items': itemPayloads,
       },

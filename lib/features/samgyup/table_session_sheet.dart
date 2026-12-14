@@ -59,11 +59,13 @@ class _SessionData {
   final List<GuestPackage> guests;
   final List<ClockEvent> events;
   final List<_RefillOption> options;
+  final SessionBillSummary bills;
   const _SessionData({
     required this.session,
     required this.guests,
     required this.events,
     required this.options,
+    required this.bills,
   });
 }
 
@@ -98,6 +100,7 @@ final _sessionDataProvider = FutureProvider.autoDispose
         guests: guests,
         events: events,
         options: options,
+        bills: await svc.billSummary(session),
       );
     });
 
@@ -646,6 +649,35 @@ class _TableSessionSheetState extends ConsumerState<_TableSessionSheet> {
     });
   }
 
+  /// Nothing is owed and the timer is stopped: close the session, free the table.
+  Future<void> _endDining() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            title: const Text('End dining?'),
+            content: const Text(
+              'Everything is paid. This closes the session and frees the table.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('End dining'),
+              ),
+            ],
+          ),
+    );
+    if (ok != true || !mounted) return;
+    await _run(() async {
+      await _svc.endDining(widget.sessionId);
+      return 'Dining ended. Table is free.';
+    });
+  }
+
   final Map<String, int> _basket = {}; // productId -> quantity
 
   void _addToBasket(_RefillOption o, int qty) {
@@ -846,7 +878,41 @@ class _TableSessionSheetState extends ConsumerState<_TableSessionSheet> {
             ),
             const SizedBox(height: 12),
 
-            if (!clock.stopped)
+            if (d.bills.paidCents > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Paid so far ${_money(d.bills.paidCents)}'
+                  '${d.bills.dueCents > 0 ? ' · Still to pay ${_money(d.bills.dueCents)}' : ''}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+
+            if (!clock.stopped) ...[
+              // Prepayment: pay what is on the bill now, keep the table and
+              // the timer running. Refills and add-ons go on a new bill.
+              if (d.bills.dueCents > 0) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed:
+                        _busy ? null : () => Navigator.pop(context, 'pay'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.success,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    icon: const Icon(Icons.payments_outlined),
+                    label: Text(
+                      'Pay now, keep dining (${_money(d.bills.dueCents)})',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
@@ -858,8 +924,8 @@ class _TableSessionSheetState extends ConsumerState<_TableSessionSheet> {
                   icon: const Icon(Icons.stop_circle_outlined),
                   label: const Text('Stop & bill'),
                 ),
-              )
-            else
+              ),
+            ] else if (d.bills.dueCents > 0)
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
@@ -869,7 +935,20 @@ class _TableSessionSheetState extends ConsumerState<_TableSessionSheet> {
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                   icon: const Icon(Icons.payments_outlined),
-                  label: const Text('Take payment'),
+                  label: Text('Take payment (${_money(d.bills.dueCents)})'),
+                ),
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : _endDining,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.success,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  icon: const Icon(Icons.event_available_outlined),
+                  label: const Text('End dining & free table'),
                 ),
               ),
 

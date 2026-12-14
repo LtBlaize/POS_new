@@ -36,10 +36,17 @@ String? releaseTableAfterPayment(
   WidgetRef ref,
   Order paid, {
   required bool isRestaurant,
+  bool keepTable = false, // Samgyup prepayment: dining continues
 }) {
   final ts = ref.read(tableProvider);
   final name = ts.selectedTableName;
   if (!isRestaurant || name == null) return name;
+  if (keepTable) {
+    // Prepayment: the table stays occupied. Only drop the cart selection so
+    // the next sale is not attributed to this table by mistake.
+    ref.read(tableProvider.notifier).clearSelection();
+    return name;
+  }
   final uuid = ts.uuidForTable(name);
   final orders =
       ref.read(ordersStreamProvider).asData?.value ?? const <Order>[];
@@ -413,6 +420,7 @@ class _CheckoutDialogState extends ConsumerState<CheckoutDialog> {
               ref,
               result.order!,
               isRestaurant: _isRestaurant,
+              keepTable: result.sessionStillOpen,
             );
           }
       }

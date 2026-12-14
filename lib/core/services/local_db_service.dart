@@ -380,8 +380,15 @@ class LocalDbService {
     if (!cols.contains('shift_id')) {
       await db.execute('ALTER TABLE orders ADD COLUMN shift_id TEXT');
     }
+    if (!cols.contains('samgyup_session_id')) {
+      await db.execute('ALTER TABLE orders ADD COLUMN samgyup_session_id TEXT');
+    }
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_orders_shift ON orders(shift_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_orders_samgyup_session '
+      'ON orders(samgyup_session_id)',
     );
   }
 
@@ -1805,6 +1812,7 @@ class LocalDbService {
         'created_at': order.createdAt.toIso8601String(),
         'customer_name': order.customerName,
         'shift_id': order.shiftId,
+        'samgyup_session_id': order.samgyupSessionId,
         'is_offline': 1,
         'synced_at': null,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -1847,6 +1855,7 @@ class LocalDbService {
           'created_at': order.createdAt.toIso8601String(),
           'customer_name': order.customerName,
           'shift_id': order.shiftId,
+          'samgyup_session_id': order.samgyupSessionId,
           'is_offline': 0,
           'synced_at': now,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -2229,6 +2238,7 @@ class LocalDbService {
             ? DateTime.parse(row['paid_at'] as String).toLocal()
             : null,
     createdAt: DateTime.parse(row['created_at'] as String).toLocal(),
+    samgyupSessionId: row['samgyup_session_id'] as String?,
     items: items,
   );
 

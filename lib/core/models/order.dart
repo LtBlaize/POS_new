@@ -78,6 +78,9 @@ class Order {
   final DateTime? paidAt;
   final DateTime createdAt;
 
+  /// Samgyup: the dining session this bill belongs to (null for other orders).
+  final String? samgyupSessionId;
+
   // Local-only: populated from order_items join
   final List<CartItem> items;
 
@@ -104,6 +107,7 @@ class Order {
     this.notes,
     this.paidAt,
     required this.createdAt,
+    this.samgyupSessionId,
     this.items = const [],
   });
 
@@ -138,6 +142,7 @@ class Order {
     String? notes,
     DateTime? paidAt,
     DateTime? createdAt,
+    String? samgyupSessionId,
     List<CartItem>? items,
   }) {
     return Order(
@@ -163,6 +168,7 @@ class Order {
       notes: notes ?? this.notes,
       paidAt: paidAt ?? this.paidAt,
       createdAt: createdAt ?? this.createdAt,
+      samgyupSessionId: samgyupSessionId ?? this.samgyupSessionId,
       items: items ?? this.items,
     );
   }
@@ -202,6 +208,7 @@ class Order {
               ? DateTime.parse(map['paid_at'] as String).toLocal()
               : null,
       createdAt: DateTime.parse(map['created_at'] as String).toLocal(),
+      samgyupSessionId: map['samgyup_session_id'] as String?,
       items: items,
     );
   }

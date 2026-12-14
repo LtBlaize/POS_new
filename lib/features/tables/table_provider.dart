@@ -184,7 +184,7 @@ class TableNotifier extends StateNotifier<TableState> {
       ];
       await local.setKv(key, rows);
       state = state.copyWith(
-        tables: _parseRows(rows as List),
+        tables: await _overlayOpenSessions(_parseRows(rows as List), local),
         isLoading: false,
       );
     } catch (e) {
@@ -192,7 +192,38 @@ class TableNotifier extends StateNotifier<TableState> {
       final cached = await local.getKv(key);
       var tables = cached is List ? _parseRows(cached) : <TableEntry>[];
       tables = await _overlayLocalOccupancy(tables, local);
+      tables = await _overlayOpenSessions(tables, local);
       state = state.copyWith(tables: tables, isLoading: false);
+    }
+  }
+
+  /// Samgyup prepaid dining: a table with a running session stays occupied
+  /// even while every bill on it is paid. No-op when there are no sessions.
+  Future<List<TableEntry>> _overlayOpenSessions(
+    List<TableEntry> tables,
+    LocalDbService local,
+  ) async {
+    try {
+      final d = await local.db;
+      final rows = await d.rawQuery(
+        "SELECT table_id, order_id FROM samgyup_sessions "
+        "WHERE status = 'open' AND table_id IS NOT NULL",
+      );
+      if (rows.isEmpty) return tables;
+      final byTable = <String, String?>{
+        for (final r in rows) r['table_id'] as String: r['order_id'] as String?,
+      };
+      return [
+        for (final t in tables)
+          if (t.uuid != null &&
+              t.status != TableStatus.occupied &&
+              byTable.containsKey(t.uuid))
+            t.copyWith(status: TableStatus.occupied, orderId: byTable[t.uuid])
+          else
+            t,
+      ];
+    } catch (_) {
+      return tables;
     }
   }
 

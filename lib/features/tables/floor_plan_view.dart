@@ -14,6 +14,7 @@ import 'open_tab_provider.dart';
 import '../../core/providers/app_context_provider.dart';
 import '../../core/services/connectivity_service.dart';
 import '../../core/services/local_db_service.dart';
+import '../../core/services/samgyup_service.dart';
 
 class FloorPlanView extends ConsumerStatefulWidget {
   /// Called when user taps a free table to select it
@@ -305,7 +306,17 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
       _toast('Send or hold the current cart first.');
       return;
     }
-    final row = await _findOpenOrder(table);
+    var row = await _findOpenOrder(table);
+    if (row == null && table.uuid != null) {
+      // Prepaid Samgyup table: every bill so far is paid. Adding items makes
+      // a new bill on the same session (checkout_service.addToTab).
+      final t = await ref
+          .read(samgyupServiceProvider)
+          .addItemsTarget(table.uuid!);
+      if (t != null) {
+        row = {'id': t.orderId, 'order_number': t.orderNumber, 'total_amount': 0};
+      }
+    }
     if (!mounted) return;
     if (row == null) {
       _toast(

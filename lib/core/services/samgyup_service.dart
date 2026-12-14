@@ -13,8 +13,16 @@
 //   paymentBlockReason    gate used by CheckoutService before taking payment
 //   closeAfterPayment     session -> closed (called after a confirmed payment)
 //
-// The session stays OPEN until payment, so the one-open-session-per-table
-// index keeps the table reserved while the bill is being settled.
+// The session stays OPEN until dining ends, so the one-open-session-per-table
+// index keeps the table reserved.
+//
+// Prepaid dining
+//   * Paying while the timer is running does NOT close the session (it is a
+//     prepayment). Paying after the timer stopped closes it, as before.
+//   * A paid bill is never edited. Anything added afterwards (refills, add-ons,
+//     overtime) goes on a NEW bill linked by orders.samgyup_session_id; the
+//     session keeps pointing at its first bill.
+//   * endDining closes a stopped session once nothing is owed.
 //
 // NOTE: late arrivals (addGuestPackage) share the session clock, exactly as
 // samgyup_clock.dart computes it (one clock, overtime per guest package).
@@ -41,6 +49,7 @@ import '../providers/shift_provider.dart';
 import '../providers/staff_provider.dart';
 import '../utils/money.dart';
 import '../utils/samgyup_clock.dart';
+import '../utils/session_bill_plan.dart';
 import '../utils/trusted_clock.dart';
 import 'audit_service.dart';
 import 'checkout_service.dart';
@@ -113,6 +122,27 @@ class StopAndBillResult {
   final int overtimeCents;
   final bool waived;
   const StopAndBillResult({required this.overtimeCents, required this.waived});
+}
+
+/// Where an add-to-bill must go when the bill it was aimed at is already paid.
+class FollowUpTarget {
+  final SamgyupSession session;
+
+  /// The session's unpaid bill to add to, or null when a new bill is needed.
+  final String? existingOrderId;
+  const FollowUpTarget(this.session, this.existingOrderId);
+}
+
+/// What has been paid and what is still owed on a session.
+class SessionBillSummary {
+  final int paidCents;
+  final int dueCents;
+  final String? openBillId;
+  const SessionBillSummary({
+    required this.paidCents,
+    required this.dueCents,
+    required this.openBillId,
+  });
 }
 
 class _OvertimeDue {
@@ -582,7 +612,7 @@ class SamgyupService {
           id: const Uuid().v4(),
           businessId: session.businessId,
           sessionId: sessionId,
-          orderId: orderId,
+          orderId: res.billId ?? orderId,
           productId: product.id,
           variantId: variant?.id,
           productName: product.name,
@@ -691,7 +721,7 @@ class SamgyupService {
             id: const Uuid().v4(),
             businessId: session.businessId,
             sessionId: sessionId,
-            orderId: orderId,
+            orderId: res.billId ?? orderId,
             productId: l.product.id,
             variantId: l.variant?.id,
             productName: l.product.name,
@@ -766,7 +796,7 @@ class SamgyupService {
     }
 
     final guests = await _repo.guestPackages(sessionId);
-    final billed = await _repo.overtimeGuestPackageIds(orderId);
+    final billed = await _repo.overtimeGuestPackageIdsForSession(session);
     final due = _overtimeDue(guests, clock, billed);
 
     var totalCents = 0;
@@ -828,17 +858,16 @@ class SamgyupService {
 
   /// Non-null = payment must not proceed; the string is shown to staff.
   Future<String?> paymentBlockReason(String orderId) async {
-    final session = await _repo.sessionForOrder(orderId);
+    final session = await _repo.sessionForBill(orderId);
     if (session == null || !session.isOpen) return null;
     final clock = computeClock(await _repo.clockEvents(session.id), _now());
-    if (clock.startedAt != null && !clock.stopped) {
-      return 'The Samgyup timer is still running. Tap "Stop & bill" on the '
-          'table first so overtime is added.';
-    }
+    // Timer running or paused: this is a prepayment and dining continues, so
+    // there is no overtime to collect yet.
+    if (clock.startedAt != null && !clock.stopped) return null;
     final due = _overtimeDue(
       await _repo.guestPackages(session.id),
       clock,
-      await _repo.overtimeGuestPackageIds(orderId),
+      await _repo.overtimeGuestPackageIdsForSession(session),
     );
     if (due.isNotEmpty) {
       return 'Overtime has not been added to the bill yet. '
@@ -855,20 +884,186 @@ class SamgyupService {
   }
 
   /// Call after a CONFIRMED payment. Never throws.
-  Future<void> closeAfterPayment(String orderId) async {
+  ///
+  /// Returns true when the session is still open (a prepayment: the timer is
+  /// still running), so the caller must keep the table occupied. Returns false
+  /// when there is no session or it was closed (timer already stopped).
+  Future<bool> closeAfterPayment(String orderId) async {
     try {
-      final s = await _repo.sessionForOrder(orderId);
-      if (s == null || !s.isOpen) return;
+      final s = await _repo.sessionForBill(orderId);
+      if (s == null || !s.isOpen) return false;
+      final clock = computeClock(await _repo.clockEvents(s.id), _now());
+      if (clock.startedAt != null && !clock.stopped) {
+        await _afterWrite(s.id); // bill is paid; refresh sheets and tiles
+        return true;
+      }
       final closed = await _repo.closeSession(
         sessionId: s.id,
         status: 'closed',
         endedAt: _now(),
-        orderId: orderId,
+        orderId: s.orderId,
       );
       if (closed) await _afterWrite(s.id);
+      return false;
     } catch (e) {
       debugPrint('[Samgyup] closeAfterPayment failed (non-fatal): $e');
+      return false;
     }
+  }
+
+  // ── Prepaid dining: follow-up bills and ending ─────────────────────────
+
+  /// Called before an add-to-bill. Null = append to [orderId] as usual.
+  /// Non-null = [orderId] is a PAID bill of an open session, so the lines go
+  /// to the session's unpaid bill, or to a new one.
+  Future<FollowUpTarget?> followUpTargetFor(String orderId) async {
+    final session = await _repo.sessionForBill(orderId);
+    if (session == null || !session.isOpen) return null;
+    final bills = await _repo.billsForSession(session);
+    final asked = bills.where((b) => b.id == orderId).firstOrNull;
+    if (asked == null || asked.isOpen || asked.cancelled) return null;
+    return FollowUpTarget(session, planAppendTarget(bills).existingOrderId);
+  }
+
+  /// Makes a new unpaid bill for a session whose earlier bill is paid. The
+  /// table stays occupied. Stock was already checked by the caller.
+  Future<Order> createFollowUpBill({
+    required SamgyupSession session,
+    required List<CartItem> items,
+  }) async {
+    final businessId = _businessId();
+    final tableId = session.tableId;
+    if (tableId == null) {
+      throw const SamgyupException('This session has no table.');
+    }
+    String? shiftId;
+    try {
+      shiftId =
+          await _ref.read(currentShiftProvider.notifier).resolveShiftIdForSale();
+    } catch (e) {
+      debugPrint('[Samgyup] shift lookup failed, bill unstamped: $e');
+    }
+    final Order order;
+    try {
+      order = await _ref
+          .read(orderServiceProvider)
+          .placeOrder(
+            businessId: businessId,
+            items: items,
+            tableId: tableId,
+            taxRate: _ref.read(businessConfigProvider)?.taxRate ?? 0.0,
+            cashierId: _ref.read(activeStaffProvider)?.id ?? session.staffId,
+            shiftId: shiftId,
+            samgyupSessionId: session.id,
+          );
+    } catch (e) {
+      if (e.toString().contains('orders_one_open_per_table_uidx')) {
+        unawaited(_ref.read(tableProvider.notifier).refresh());
+        throw const SamgyupException(
+          'Another device just opened a bill for this table. '
+          'Wait a few seconds and try again.',
+        );
+      }
+      rethrow;
+    }
+    final name = _ref.read(tableProvider).tableNameForUuid(tableId);
+    if (name != null) {
+      _ref.read(tableProvider.notifier).occupyTable(name, order.id);
+    }
+    _audit(
+      AuditAction.samgyupSession,
+      'New bill #${order.orderNumber} on the running session '
+      '(earlier bill already paid)',
+      session.id,
+      {'order_id': order.id},
+    );
+    return order;
+  }
+
+  /// Paid so far / still owed, for the table sheet.
+  Future<SessionBillSummary> billSummary(SamgyupSession s) async {
+    final bills = await _repo.billsForSession(s);
+    return SessionBillSummary(
+      paidCents: paidSoFarCents(bills),
+      dueCents: amountDueCents(bills),
+      openBillId: openBill(bills)?.id,
+    );
+  }
+
+  /// The bill "Add items" should open for a table with a running session:
+  /// its unpaid bill, or the first bill when everything so far is paid (the
+  /// add then makes a follow-up bill). Null when the table has no session.
+  Future<({String orderId, int orderNumber})?> addItemsTarget(
+    String tableId,
+  ) async {
+    final s = await _repo.openSessionForTable(tableId);
+    if (s == null) return null;
+    final id = openBill(await _repo.billsForSession(s))?.id ?? s.orderId;
+    if (id == null) return null;
+    return (orderId: id, orderNumber: await _repo.orderNumberOf(id) ?? 0);
+  }
+
+  /// Ends a stopped session once nothing is owed: settles zero-total refill
+  /// bills at no charge, closes the session and frees the table.
+  Future<void> endDining(String sessionId) async {
+    final session = await _openSession(sessionId);
+    final clock = computeClock(await _repo.clockEvents(sessionId), _now());
+    final bills = await _repo.billsForSession(session);
+    final plan = planEndDining(timerStopped: clock.stopped, bills: bills);
+    switch (plan.block) {
+      case EndDiningBlock.timerNotStopped:
+        throw const SamgyupException(
+          'Tap "Stop & bill" first so overtime is added.',
+        );
+      case EndDiningBlock.amountDue:
+        throw SamgyupException(
+          'There is still ₱${Money(amountDueCents(bills)).toPesosString()} '
+          'to pay. Take payment first.',
+        );
+      case null:
+        break;
+    }
+    final unbilled = _overtimeDue(
+      await _repo.guestPackages(sessionId),
+      clock,
+      await _repo.overtimeGuestPackageIdsForSession(session),
+    );
+    if (unbilled.isNotEmpty) {
+      throw const SamgyupException(
+        'Overtime has not been added yet. Tap "Stop & bill" first.',
+      );
+    }
+
+    for (final id in plan.zeroBillsToSettle) {
+      await _ref
+          .read(orderServiceProvider)
+          .processPayment(
+            orderId: id,
+            method: PaymentMethod.cash,
+            amountTendered: 0,
+            changeAmount: 0,
+          );
+    }
+    final closed = await _repo.closeSession(
+      sessionId: sessionId,
+      status: 'closed',
+      endedAt: _now(),
+      orderId: session.orderId,
+    );
+    if (!closed) throw const SamgyupException('This session is already closed.');
+
+    final tableId = session.tableId;
+    final name =
+        tableId == null ? null : _ref.read(tableProvider).tableNameForUuid(tableId);
+    if (name != null) _ref.read(tableProvider.notifier).freeTable(name);
+    unawaited(_ref.read(tableProvider.notifier).refresh());
+    await _afterWrite(sessionId);
+    _audit(
+      AuditAction.samgyupSession,
+      'Ended dining',
+      sessionId,
+      {'zero_bills_settled': plan.zeroBillsToSettle.length},
+    );
   }
 
   /// Call after a whole-order void. Never throws.

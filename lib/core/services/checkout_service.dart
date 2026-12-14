@@ -329,7 +329,9 @@ class CheckoutService {
       );
     }
 
-    await _ref.read(samgyupServiceProvider).closeAfterPayment(order.id);
+    // True for a Samgyup prepayment: the session (and table) stay open.
+    final sessionStillOpen =
+        await _ref.read(samgyupServiceProvider).closeAfterPayment(order.id);
 
     if (!hasKitchen || !order.items.any((i) => i.hasKitchenWork)) {
       await service.updateStatus(order.id, OrderStatus.completed);
@@ -408,6 +410,7 @@ class CheckoutService {
       order: paidOrder,
       tendered: actualTendered,
       change: actualChange,
+      sessionStillOpen: sessionStillOpen,
     );
   }
 
@@ -431,10 +434,37 @@ class CheckoutService {
       final taxRate = _ref.read(businessConfigProvider)?.taxRate ?? 0.0;
       final sendToKitchen = hasKitchen && items.any((i) => i.hasKitchenWork);
 
+      // Prepaid Samgyup: if this bill is already paid, a paid bill is never
+      // edited. The lines go to the session's unpaid bill, or a new bill.
+      var targetId = orderId;
+      final samgyup = _ref.read(samgyupServiceProvider);
+      final follow = await samgyup.followUpTargetFor(orderId);
+      if (follow != null) {
+        if (follow.existingOrderId == null) {
+          final bill = await samgyup.createFollowUpBill(
+            session: follow.session,
+            items: items,
+          );
+          if (sendToKitchen) {
+            await _createKitchenTicket(bill.id, businessId, 1);
+          }
+          final queued = await _ref
+              .read(localDbServiceProvider)
+              .isOrderPendingSync(bill.id);
+          if (clearCart) _ref.read(cartProvider.notifier).clear();
+          return CheckoutResult.addedToTab(
+            round: 1,
+            pendingSync: queued,
+            billId: bill.id,
+          );
+        }
+        targetId = follow.existingOrderId!;
+      }
+
       final res = await _ref
           .read(orderServiceProvider)
           .appendItems(
-            orderId: orderId,
+            orderId: targetId,
             businessId: businessId,
             items: items,
             taxRate: taxRate,
@@ -442,13 +472,14 @@ class CheckoutService {
           );
 
       if (sendToKitchen) {
-        await _createKitchenTicket(orderId, businessId, res.round);
+        await _createKitchenTicket(targetId, businessId, res.round);
       }
 
       if (clearCart) _ref.read(cartProvider.notifier).clear();
       return CheckoutResult.addedToTab(
         round: res.round,
         pendingSync: res.queued,
+        billId: targetId,
       );
     } catch (e) {
       return CheckoutResult.error('Could not add items: $e');
@@ -713,6 +744,13 @@ class CheckoutResult {
   final bool pendingSync;
   final int? round;
 
+  /// The bill an add-to-tab landed on (differs from the order the caller
+  /// named when a prepaid Samgyup table got a follow-up bill).
+  final String? billId;
+
+  /// Samgyup prepayment: the order is paid but dining continues.
+  final bool sessionStillOpen;
+
   const CheckoutResult._({
     required this.status,
     this.order,
@@ -721,17 +759,21 @@ class CheckoutResult {
     this.errorMessage,
     this.pendingSync = false,
     this.round,
+    this.billId,
+    this.sessionStillOpen = false,
   });
 
   factory CheckoutResult.paid({
     required Order order,
     required double tendered,
     required double change,
+    bool sessionStillOpen = false,
   }) => CheckoutResult._(
     status: CheckoutStatus.paid,
     order: order,
     tendered: tendered,
     change: change,
+    sessionStillOpen: sessionStillOpen,
   );
 
   factory CheckoutResult.sentToKitchen(Order order) =>
@@ -740,10 +782,12 @@ class CheckoutResult {
   factory CheckoutResult.addedToTab({
     required int round,
     required bool pendingSync,
+    String? billId,
   }) => CheckoutResult._(
     status: CheckoutStatus.sentToKitchen,
     round: round,
     pendingSync: pendingSync,
+    billId: billId,
   );
 
   factory CheckoutResult.error(String message) =>
