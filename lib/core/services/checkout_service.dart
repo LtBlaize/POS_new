@@ -427,6 +427,9 @@ class CheckoutService {
     if (items.isEmpty) return CheckoutResult.error('Cart is empty.');
     final blocked = _subscriptionBlock();
     if (blocked != null) return blocked;
+    // Set once the lines are on a bill. An error after that point cannot say
+    // whether the kitchen got them, so the caller must not treat it as "not sent".
+    var landed = false;
     try {
       final stockErr = await _validateCartStock(businessId, items);
       if (stockErr != null) return CheckoutResult.error(stockErr);
@@ -448,6 +451,7 @@ class CheckoutService {
           if (sendToKitchen) {
             await _createKitchenTicket(bill.id, businessId, 1);
           }
+          landed = true;
           final queued = await _ref
               .read(localDbServiceProvider)
               .isOrderPendingSync(bill.id);
@@ -470,6 +474,7 @@ class CheckoutService {
             taxRate: taxRate,
             reopenForKitchen: sendToKitchen,
           );
+      landed = true;
 
       if (sendToKitchen) {
         await _createKitchenTicket(targetId, businessId, res.round);
@@ -482,7 +487,10 @@ class CheckoutService {
         billId: targetId,
       );
     } catch (e) {
-      return CheckoutResult.error('Could not add items: $e');
+      return CheckoutResult.error(
+        'Could not add items: $e',
+        outcomeUnknown: landed,
+      );
     }
   }
 
@@ -751,6 +759,10 @@ class CheckoutResult {
   /// Samgyup prepayment: the order is paid but dining continues.
   final bool sessionStillOpen;
 
+  /// Only for errors: the items may already be on the bill, so "error" does
+  /// not prove nothing was sent.
+  final bool outcomeUnknown;
+
   const CheckoutResult._({
     required this.status,
     this.order,
@@ -761,6 +773,7 @@ class CheckoutResult {
     this.round,
     this.billId,
     this.sessionStillOpen = false,
+    this.outcomeUnknown = false,
   });
 
   factory CheckoutResult.paid({
@@ -790,8 +803,12 @@ class CheckoutResult {
     billId: billId,
   );
 
-  factory CheckoutResult.error(String message) =>
-      CheckoutResult._(status: CheckoutStatus.error, errorMessage: message);
+  factory CheckoutResult.error(String message, {bool outcomeUnknown = false}) =>
+      CheckoutResult._(
+        status: CheckoutStatus.error,
+        errorMessage: message,
+        outcomeUnknown: outcomeUnknown,
+      );
 }
 
 class _StockNeed {

@@ -4,7 +4,13 @@
 // row into refill_requests; this turns it into a normal Samgyup refill
 // (bill line + kitchen ticket + allowance count).
 //
-//   pending -> processing (claimed by ONE device) -> sent | rejected
+//   pending -> processing (claimed by ONE device)
+//           -> sent | rejected | needs_reconciliation
+//
+// rejected only when nothing was sent. If we cannot tell whether the kitchen
+// got the order, the request is needs_reconciliation (never rejected, so the
+// guest is not invited to resubmit). Guests only ever see short reason codes,
+// never raw exception text.
 //
 // A request is claimed only when this device can actually send it, so a
 // device that has not synced the session yet leaves it for later or for
@@ -22,8 +28,10 @@ import '../models/product.dart';
 import '../providers/app_context_provider.dart';
 import '../utils/refill_request_plan.dart';
 import '../utils/trusted_clock.dart';
+import 'audit_service.dart';
 import 'connectivity_service.dart';
 import 'local_db_service.dart';
+import 'refill_outcome.dart';
 import 'samgyup_repository.dart';
 import 'samgyup_service.dart';
 import 'samgyup_sync_service.dart';
@@ -73,7 +81,12 @@ class RefillRequestProcessor {
     try {
       if (!_ref.read(isOnlineProvider)) return;
       await _saveUnsaved();
-      await _releaseStaleClaims(businessId);
+      try {
+        await _releaseStaleClaims(businessId);
+      } catch (e) {
+        // Must never stop new requests from being processed.
+        debugPrint('[RefillQR] stale-claim release failed: $e');
+      }
 
       final rows = await _ref
           .read(supabaseClientProvider)
@@ -130,10 +143,10 @@ class RefillRequestProcessor {
 
     if (!await _claim(id)) return; // another device took it
 
+    final result = <Map<String, dynamic>>[];
     try {
       final service = _ref.read(samgyupServiceProvider);
       final lines = <RefillLine>[];
-      final result = <Map<String, dynamic>>[];
       for (final r in parseRefillItems(row['items'])) {
         final product = products[r.productId];
         final remaining =
@@ -161,11 +174,42 @@ class RefillRequestProcessor {
         lines: lines,
         fromGuest: true,
       );
-      await _finish(id, 'sent', result: result);
     } catch (e) {
-      debugPrint('[RefillQR] could not send $id: $e');
-      await _finish(id, 'rejected', reason: e.toString());
+      // Raw text stays in the log; the guest page only gets a short code.
+      debugPrint('[RefillQR] problem with $id: $e');
+      final outcome = classifyRefillError(e);
+      if (outcome.flagManager) {
+        unawaited(
+          _ref
+              .read(auditServiceProvider)
+              .log(
+                actionType: AuditAction.samgyupRefill,
+                description:
+                    outcome.status == 'sent'
+                        ? 'QR refill sent but not counted against the limit'
+                        : 'QR refill outcome unknown, check the kitchen',
+                entityType: 'samgyup_session',
+                entityId: sessionId,
+                metadata: {
+                  'refill_request_id': id,
+                  'outcome': outcome.status,
+                  'error_type': e.runtimeType.toString(),
+                  'detail': e.toString(),
+                },
+              ),
+        );
+      }
+      await _finish(
+        id,
+        outcome.status,
+        reason: outcome.reason,
+        result: outcome.status == 'sent' ? result : null,
+      );
+      return;
     }
+    // Outside the try on purpose: nothing after a successful send may turn
+    // into a rejection.
+    await _finish(id, 'sent', result: result);
   }
 
   /// Atomic: only one device can move a row out of 'pending'.
@@ -216,7 +260,10 @@ class RefillRequestProcessor {
     await _ref
         .read(supabaseClientProvider)
         .from('refill_requests')
-        .update({'status': 'rejected', 'reject_reason': 'interrupted'})
+        .update({
+          'status': kRefillStatusNeedsReconciliation,
+          'reject_reason': 'unknown_outcome',
+        })
         .eq('business_id', businessId)
         .eq('status', 'processing')
         .lt('created_at', cutoff.toIso8601String());

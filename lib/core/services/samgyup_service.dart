@@ -11,14 +11,17 @@
 //   refill            allowance check -> addToTab(100%-discount line) -> refill row
 //   stopAndBill       stop event + one 'overtime' line per guest package
 //   paymentBlockReason    gate used by CheckoutService before taking payment
-//   closeAfterPayment     session -> closed (called after a confirmed payment)
+//   closeAfterPayment     after a confirmed payment; NEVER closes the session
+//   endDining             the only way a session completes (explicit, nothing owed)
 //
-// The session stays OPEN until dining ends, so the one-open-session-per-table
-// index keeps the table reserved.
+// The session stays OPEN until dining is explicitly ended, so the
+// one-open-session-per-table index keeps the table reserved.
 //
 // Prepaid dining
-//   * Paying while the timer is running does NOT close the session (it is a
-//     prepayment). Paying after the timer stopped closes it, as before.
+//   * Paying a bill never closes the session, whether the timer is running
+//     or stopped. Only endDining (or a void/cancel) ends it.
+//   * Stopping the timer does not stop included refills; they stay available
+//     while the session is open.
 //   * A paid bill is never edited. Anything added afterwards (refills, add-ons,
 //     overtime) goes on a NEW bill linked by orders.samgyup_session_id; the
 //     session keeps pointing at its first bill.
@@ -81,6 +84,18 @@ class SamgyupException implements Exception {
   const SamgyupException(this.message);
   @override
   String toString() => message;
+}
+
+/// The refill reached the bill (and kitchen) but its allowance row could not
+/// be saved. The food was sent: never report this to a guest as rejected.
+class RefillUncountedException extends SamgyupException {
+  const RefillUncountedException(super.message);
+}
+
+/// The add-to-bill failed AFTER the lines may already have landed, so we
+/// cannot tell whether the kitchen got the order. Needs manual reconciliation.
+class RefillOutcomeUnknownException extends SamgyupException {
+  const RefillOutcomeUnknownException(super.message);
 }
 
 class GuestSelection {
@@ -569,12 +584,8 @@ class SamgyupService {
     final session = await _openSession(sessionId);
     final orderId = _orderIdOf(session);
     final staff = _staff();
-    final clock = computeClock(await _repo.clockEvents(sessionId), _now());
-    if (clock.startedAt == null || clock.stopped) {
-      throw const SamgyupException(
-        'The timer has ended. Add this as an à la carte item instead.',
-      );
-    }
+    // Included refills stay available while the session is open, even after
+    // the timer is stopped.
 
     final a = await allowance(sessionId, product.id);
     if (!a.included) {
@@ -603,6 +614,11 @@ class SamgyupService {
           clearCart: false,
         );
     if (res.status == CheckoutStatus.error) {
+      if (res.outcomeUnknown) {
+        throw RefillOutcomeUnknownException(
+          res.errorMessage ?? 'Could not confirm the refill was sent.',
+        );
+      }
       throw SamgyupException(res.errorMessage ?? 'Could not send the refill.');
     }
 
@@ -623,7 +639,7 @@ class SamgyupService {
       );
     } catch (e) {
       debugPrint('[Samgyup] refill row failed after bill line landed: $e');
-      throw const SamgyupException(
+      throw const RefillUncountedException(
         'The refill was sent, but it could not be counted against the limit. '
         'Tell a manager.',
       );
@@ -667,12 +683,8 @@ class SamgyupService {
         fromGuest
             ? (_ref.read(activeStaffProvider)?.id ?? session.staffId)
             : _staff().id;
-    final clock = computeClock(await _repo.clockEvents(sessionId), _now());
-    if (clock.startedAt == null || clock.stopped) {
-      throw const SamgyupException(
-        'The timer has ended. Add these as a la carte items instead.',
-      );
-    }
+    // Included refills stay available while the session is open, even after
+    // the timer is stopped.
 
     // Validate every line before anything is written.
     for (final l in lines) {
@@ -711,6 +723,11 @@ class SamgyupService {
           clearCart: false,
         );
     if (res.status == CheckoutStatus.error) {
+      if (res.outcomeUnknown) {
+        throw RefillOutcomeUnknownException(
+          res.errorMessage ?? 'Could not confirm the refills were sent.',
+        );
+      }
       throw SamgyupException(res.errorMessage ?? 'Could not send the refills.');
     }
 
@@ -733,7 +750,7 @@ class SamgyupService {
       }
     } catch (e) {
       debugPrint('[Samgyup] refill rows failed after bill lines landed: $e');
-      throw const SamgyupException(
+      throw const RefillUncountedException(
         'The refills were sent, but could not be counted against the limit. '
         'Tell a manager.',
       );
@@ -885,28 +902,21 @@ class SamgyupService {
 
   /// Call after a CONFIRMED payment. Never throws.
   ///
-  /// Returns true when the session is still open (a prepayment: the timer is
-  /// still running), so the caller must keep the table occupied. Returns false
-  /// when there is no session or it was closed (timer already stopped).
+  /// Paying NEVER ends a session (payment and occupancy are independent).
+  /// The session is completed only by [endDining], which also requires the
+  /// timer stopped and every bill settled. The name is kept for callers.
+  ///
+  /// Returns true when the bill belongs to a session that is still open, so
+  /// the caller must keep the table occupied. False when there is no open
+  /// session for this bill.
   Future<bool> closeAfterPayment(String orderId) async {
     try {
       final s = await _repo.sessionForBill(orderId);
       if (s == null || !s.isOpen) return false;
-      final clock = computeClock(await _repo.clockEvents(s.id), _now());
-      if (clock.startedAt != null && !clock.stopped) {
-        await _afterWrite(s.id); // bill is paid; refresh sheets and tiles
-        return true;
-      }
-      final closed = await _repo.closeSession(
-        sessionId: s.id,
-        status: 'closed',
-        endedAt: _now(),
-        orderId: s.orderId,
-      );
-      if (closed) await _afterWrite(s.id);
-      return false;
+      await _afterWrite(s.id); // bill is paid; refresh sheets and tiles
+      return true;
     } catch (e) {
-      debugPrint('[Samgyup] closeAfterPayment failed (non-fatal): $e');
+      debugPrint('[Samgyup] afterPayment refresh failed (non-fatal): $e');
       return false;
     }
   }
