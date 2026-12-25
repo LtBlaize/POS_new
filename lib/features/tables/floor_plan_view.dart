@@ -49,6 +49,63 @@ class FloorPlanView extends ConsumerStatefulWidget {
 
 class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
   bool _dirty = false;
+  final _zoom = TransformationController();
+  Size _viewport = Size.zero;
+
+  double get _minZoom => widget.editMode ? 0.3 : 1;
+  static const _maxZoom = 4.0;
+
+  @override
+  void dispose() {
+    _zoom.dispose();
+    super.dispose();
+  }
+
+  void _setZoom(double scale, Offset translation) {
+    _zoom.value = Matrix4(
+      scale, 0, 0, 0, //
+      0, scale, 0, 0,
+      0, 0, 1, 0,
+      translation.dx, translation.dy, 0, 1,
+    );
+  }
+
+  /// Zooms around the middle of the plan.
+  void _zoomBy(double factor) {
+    final old = _zoom.value.getMaxScaleOnAxis();
+    final scale = (old * factor).clamp(_minZoom, _maxZoom);
+    final t = _zoom.value.getTranslation();
+    final center = _viewport.center(Offset.zero);
+    var next = center - (center - Offset(t.x, t.y)) * (scale / old);
+    if (!widget.editMode) {
+      next = Offset(
+        next.dx.clamp(_viewport.width * (1 - scale), 0),
+        next.dy.clamp(_viewport.height * (1 - scale), 0),
+      );
+    }
+    _setZoom(scale, next);
+  }
+
+  /// Shows every table again.
+  void _fit() {
+    if (!widget.editMode) return _setZoom(1, Offset.zero);
+    final w = _viewport.width / 1000;
+    final h = _viewport.height / 800;
+    _setZoom((w < h ? w : h).clamp(_minZoom, 1), Offset.zero);
+  }
+
+  void _arrange() {
+    showDialog<void>(
+      context: context,
+      builder:
+          (_) => Dialog.fullscreen(
+            child: Scaffold(
+              appBar: AppBar(title: const Text('Arrange tables')),
+              body: const FloorPlanView(editMode: true),
+            ),
+          ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -104,6 +161,33 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
               ],
             ),
           ),
+        if (tables.isNotEmpty)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (!widget.editMode)
+                TextButton.icon(
+                  onPressed: _arrange,
+                  icon: const Icon(Icons.open_with, size: 16),
+                  label: const Text('Arrange'),
+                ),
+              IconButton(
+                tooltip: 'Zoom out',
+                icon: const Icon(Icons.zoom_out, size: 20),
+                onPressed: () => _zoomBy(0.8),
+              ),
+              IconButton(
+                tooltip: 'Zoom in',
+                icon: const Icon(Icons.zoom_in, size: 20),
+                onPressed: () => _zoomBy(1.25),
+              ),
+              IconButton(
+                tooltip: 'Fit all tables',
+                icon: const Icon(Icons.fit_screen, size: 20),
+                onPressed: _fit,
+              ),
+            ],
+          ),
         Expanded(
           child:
               tables.isEmpty
@@ -116,13 +200,21 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
                       ),
                     ),
                   )
-                  : !widget.editMode
-                  ? _buildFitted(tables, selected)
-                  : InteractiveViewer(
-                    boundaryMargin: const EdgeInsets.all(200),
-                    minScale: 0.5,
-                    maxScale: 2.5,
-                    child: SizedBox(
+                  : LayoutBuilder(
+                    builder: (_, box) {
+                      _viewport = box.biggest;
+                      return InteractiveViewer(
+                        transformationController: _zoom,
+                        constrained: !widget.editMode,
+                        boundaryMargin: EdgeInsets.all(
+                          widget.editMode ? 200 : 0,
+                        ),
+                        minScale: _minZoom,
+                        maxScale: _maxZoom,
+                        child:
+                            !widget.editMode
+                                ? _buildFitted(tables, selected)
+                                : SizedBox(
                       width: 1000,
                       height: 800,
                       child: Stack(
@@ -153,6 +245,8 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
                         ],
                       ),
                     ),
+                      );
+                    },
                   ),
         ),
       ],
@@ -702,8 +796,27 @@ class _TableWidgetState extends State<_TableWidget> {
     final w = widget.table.w;
     final h = widget.table.h;
 
-    Widget tableBox = GestureDetector(
+    final tableBox = GestureDetector(
       onTap: widget.onTap,
+      // Deltas are in canvas units, so dragging stays accurate when zoomed.
+      onPanUpdate:
+          widget.editMode
+              ? (d) => setState(() {
+                _x = (_x + d.delta.dx).clamp(0, 1000 - w);
+                _y = (_y + d.delta.dy).clamp(0, 800 - h);
+              })
+              : null,
+      onPanEnd:
+          widget.editMode
+              ? (_) {
+                // Snap to a half-grid step so rows line up.
+                setState(() {
+                  _x = ((_x / 20).round() * 20.0).clamp(0, 1000 - w);
+                  _y = ((_y / 20).round() * 20.0).clamp(0, 800 - h);
+                });
+                widget.onDragEnd(_x, _y);
+              }
+              : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         width: w,
@@ -751,27 +864,6 @@ class _TableWidgetState extends State<_TableWidget> {
         ),
       ),
     );
-
-    if (widget.editMode) {
-      tableBox = Draggable(
-        feedback: Material(
-          color: Colors.transparent,
-          child: Opacity(opacity: 0.7, child: tableBox),
-        ),
-        childWhenDragging: Opacity(opacity: 0.2, child: tableBox),
-        onDragEnd: (details) {
-          final canvas = context.findAncestorRenderObjectOfType<RenderBox>();
-          if (canvas == null) return;
-          final localPos = canvas.globalToLocal(details.offset);
-          setState(() {
-            _x = localPos.dx.clamp(0, 920);
-            _y = localPos.dy.clamp(0, 720);
-          });
-          widget.onDragEnd(_x, _y);
-        },
-        child: tableBox,
-      );
-    }
 
     return Positioned(left: _x, top: _y, child: tableBox);
   }
