@@ -272,7 +272,7 @@ class SamgyupService {
     final tableId = tables.uuidForTable(tableName);
     if (tableId == null) throw SamgyupException('${tableLabel(tableName)} not found.');
     final entry = tables.tables.where((t) => t.name == tableName).firstOrNull;
-    if (entry?.status == TableStatus.occupied ||
+    if ((entry?.isBusy ?? false) ||
         await _repo.openSessionForTable(tableId) != null) {
       throw SamgyupException('${tableLabel(tableName)} is already in use.');
     }

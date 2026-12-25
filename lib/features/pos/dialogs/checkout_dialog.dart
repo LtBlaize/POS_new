@@ -56,8 +56,7 @@ String? releaseTableAfterPayment(
         (o) =>
             o.id != paid.id &&
             o.tableId == uuid &&
-            o.paidAt == null &&
-            o.status != OrderStatus.cancelled,
+            o.holdsTable,
       );
   if (!otherOpen) ref.read(tableProvider.notifier).freeTable(name);
   return name;

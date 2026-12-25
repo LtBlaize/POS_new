@@ -118,7 +118,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
                               editMode: widget.editMode,
                               onTap: () {
                                 if (widget.editMode) return;
-                                if (table.status == TableStatus.occupied) {
+                                if (table.isBusy) {
                                   _showOccupiedSheet(table);
                                 } else {
                                   ref
@@ -154,7 +154,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
       if (action == 'add') return _startAddToTab(table);
       if (action != 'default') return;
     }
-    if (table.status == TableStatus.occupied) {
+    if (table.isBusy) {
       _showOccupiedSheet(table);
     } else {
       ref.read(tableProvider.notifier).selectTable(table.name);
@@ -286,9 +286,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
         local
             .where(
               (o) =>
-                  o.tableId == uuid &&
-                  o.paidAt == null &&
-                  o.status != OrderStatus.cancelled,
+                  o.tableId == uuid && o.holdsTable,
             )
             .toList()
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));

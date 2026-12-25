@@ -83,7 +83,7 @@ class _SamgyupHomeState extends ConsumerState<SamgyupHome> {
     }
 
     // Busy with a normal (non-Samgyup) tab: keep the standard behaviour.
-    if (table.status == TableStatus.occupied) return 'default';
+    if (table.isBusy) return 'default';
 
     final started = await showStartSessionSheet(context, table.name);
     if (!mounted || started == null) return null;

@@ -865,8 +865,7 @@ class _VoidItemButton extends ConsumerWidget {
               .any((o) =>
                   o.id != orderId &&
                   o.tableId == tid &&
-                  o.paidAt == null &&
-                  o.status != OrderStatus.cancelled);
+                  o.holdsTable);
           if (name != null && !others) {
             ref.read(tableProvider.notifier).freeTable(name);
           }
@@ -1048,8 +1047,7 @@ class _VoidOrderButtonState extends ConsumerState<_VoidOrderButton> {
               (o) =>
                   o.id != widget.order.id &&
                   o.tableId == tableId &&
-                  o.paidAt == null &&
-                  o.status != OrderStatus.cancelled,
+                  o.holdsTable,
             );
         if (name != null && !others) {
           ref.read(tableProvider.notifier).freeTable(name);

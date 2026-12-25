@@ -291,7 +291,7 @@ class _TableChip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isOccupied = table.status == TableStatus.occupied;
+    final isOccupied = table.isBusy;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

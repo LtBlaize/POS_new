@@ -28,6 +28,10 @@ class TableEntry {
     this.h = 80,
   });
 
+  /// True when the table is not free for a new party. Use this for blocking
+  /// checks, so a status added later cannot silently count as free.
+  bool get isBusy => status != TableStatus.available;
+
   TableEntry copyWith({
     String? uuid,
     TableStatus? status,
@@ -130,7 +134,10 @@ class TableNotifier extends StateNotifier<TableState> {
             (row['orders'] as List?)
                 ?.cast<Map<String, dynamic>>()
                 .where(
-                  (o) => o['paid_at'] == null && o['status'] != 'cancelled',
+                  (o) =>
+                      o['paid_at'] == null &&
+                      o['status'] != 'cancelled' &&
+                      o['billed_out_at'] == null,
                 )
                 .firstOrNull;
         return TableEntry(
@@ -237,8 +244,7 @@ class TableNotifier extends StateNotifier<TableState> {
       final byId = {for (final o in orders) o.id: o};
       final open = <String, Order>{};
       for (final o in orders) {
-        if (o.tableId == null || o.paidAt != null) continue;
-        if (o.status == OrderStatus.cancelled) continue;
+        if (o.tableId == null || !o.holdsTable) continue;
         open.putIfAbsent(o.tableId!, () => o); // newest first
       }
       return [

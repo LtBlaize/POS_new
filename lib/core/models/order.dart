@@ -81,6 +81,9 @@ class Order {
   /// Samgyup: the dining session this bill belongs to (null for other orders).
   final String? samgyupSessionId;
 
+  /// When the bill was sent to the cashier. Null until Bill Out.
+  final DateTime? billedOutAt;
+
   // Local-only: populated from order_items join
   final List<CartItem> items;
 
@@ -108,6 +111,7 @@ class Order {
     this.paidAt,
     required this.createdAt,
     this.samgyupSessionId,
+    this.billedOutAt,
     this.items = const [],
   });
 
@@ -118,6 +122,10 @@ class Order {
 
   /// Unpaid and not cancelled = an open ticket.
   bool get isOpenTicket => paidAt == null && status != OrderStatus.cancelled;
+
+  /// An open ticket that still keeps its table busy. A billed-out bill is
+  /// still owed, but it waits at the cashier and no longer holds the table.
+  bool get holdsTable => isOpenTicket && billedOutAt == null;
 
   Order copyWith({
     String? id,
@@ -143,6 +151,7 @@ class Order {
     DateTime? paidAt,
     DateTime? createdAt,
     String? samgyupSessionId,
+    DateTime? billedOutAt,
     List<CartItem>? items,
   }) {
     return Order(
@@ -169,6 +178,7 @@ class Order {
       paidAt: paidAt ?? this.paidAt,
       createdAt: createdAt ?? this.createdAt,
       samgyupSessionId: samgyupSessionId ?? this.samgyupSessionId,
+      billedOutAt: billedOutAt ?? this.billedOutAt,
       items: items ?? this.items,
     );
   }
@@ -209,6 +219,10 @@ class Order {
               : null,
       createdAt: DateTime.parse(map['created_at'] as String).toLocal(),
       samgyupSessionId: map['samgyup_session_id'] as String?,
+      billedOutAt:
+          map['billed_out_at'] != null
+              ? DateTime.parse(map['billed_out_at'] as String).toLocal()
+              : null,
       items: items,
     );
   }
