@@ -1704,8 +1704,10 @@ class _PayNowButtonState extends ConsumerState<_PayNowButton> {
       );
 
       final tableNotifier = ref.read(tableProvider.notifier);
+      // A billed-out bill's table may already have new customers, so it is
+      // never selected.
       final tableName =
-          order.tableId == null
+          order.tableId == null || order.billedOutAt != null
               ? null
               : ref.read(tableProvider).tableNameForUuid(order.tableId!);
       if (tableName != null) {
@@ -1790,6 +1792,17 @@ class _AddItemsButton extends ConsumerWidget {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text('Send or hold the current cart first.'),
+              ),
+            );
+            return;
+          }
+          if (order.billedOutAt != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'This bill is with the cashier. Undo bill out to add to it, '
+                  'or start a new order.',
+                ),
               ),
             );
             return;

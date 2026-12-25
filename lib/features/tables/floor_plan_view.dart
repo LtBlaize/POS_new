@@ -263,7 +263,16 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
       'left' => notifier.customersLeft(uuid),
       _ => notifier.tableReady(uuid),
     };
-    if (error != null) _toast(error);
+    if (error != null) {
+      _toast(error);
+      return;
+    }
+    // The party is leaving, so the next order must not land on this table.
+    if ((action == 'billout' || action == 'left') &&
+        mounted &&
+        ref.read(tableProvider).selectedTableName == table.name) {
+      ref.read(tableProvider.notifier).clearSelection();
+    }
   }
 
   /// View mode: crop to the tables' bounding box and scale down to fit.
