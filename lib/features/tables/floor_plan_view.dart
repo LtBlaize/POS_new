@@ -1,8 +1,11 @@
 // lib/features/tables/floor_plan_view.dart
+import 'dart:async';
+
 import 'package:fluxpoint/shared/table_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'table_provider.dart';
+import 'table_state.dart';
 import '../../shared/widgets/app_colors.dart';
 import '../../core/models/cart_item.dart';
 import '../../core/models/order.dart';
@@ -118,14 +121,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
                               editMode: widget.editMode,
                               onTap: () {
                                 if (widget.editMode) return;
-                                if (table.isBusy) {
-                                  _showOccupiedSheet(table);
-                                } else {
-                                  ref
-                                      .read(tableProvider.notifier)
-                                      .selectTable(table.name);
-                                  widget.onSelectTable?.call(table.name);
-                                }
+                                _openTable(table);
                               },
                               onDragEnd: (x, y) {
                                 ref
@@ -154,12 +150,101 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
       if (action == 'add') return _startAddToTab(table);
       if (action != 'default') return;
     }
-    if (table.isBusy) {
-      _showOccupiedSheet(table);
-    } else {
+    await _openTable(table);
+  }
+
+  void _takeOrder(TableEntry table) {
+    if (ref.read(tableProvider).selectedTableName != table.name) {
       ref.read(tableProvider.notifier).selectTable(table.name);
-      widget.onSelectTable?.call(table.name);
     }
+    widget.onSelectTable?.call(table.name);
+  }
+
+  /// What a tap offers, depending on what the table is doing.
+  Future<void> _openTable(TableEntry table) async {
+    // Samgyup keeps its own sessions and has no seat or cleaning steps.
+    if (ref.read(featureManagerProvider).isSamgyupMode) {
+      if (table.isBusy) {
+        await _showOccupiedSheet(table);
+      } else {
+        ref.read(tableProvider.notifier).selectTable(table.name);
+        widget.onSelectTable?.call(table.name);
+      }
+      return;
+    }
+
+    const take = ('take', Icons.add_shopping_cart, 'Take order');
+    const left = ('left', Icons.directions_walk, 'Customers left');
+    final actions = switch (table.visit) {
+      TableVisitState.available => [
+        ('seat', Icons.event_seat_outlined, 'Seat customers'),
+        take,
+      ],
+      TableVisitState.seatedNoOrder => [take, left],
+      TableVisitState.occupied => [
+        ('add', Icons.add_shopping_cart, 'Add items to tab'),
+        ('pay', Icons.payments_outlined, 'Pay'),
+        ('billout', Icons.receipt_long_outlined, 'Bill out'),
+      ],
+      TableVisitState.paidSeated => [take, left],
+      TableVisitState.cleaning => [
+        ('ready', Icons.check_circle_outline, 'Table ready'),
+        ('undo', Icons.undo, 'Undo bill out'),
+      ],
+    };
+
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder:
+          (ctx) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(
+                    tableLabel(table.name),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                for (final (value, icon, label) in actions)
+                  ListTile(
+                    leading: Icon(icon),
+                    title: Text(label),
+                    onTap: () => Navigator.pop(ctx, value),
+                  ),
+              ],
+            ),
+          ),
+    );
+    if (!mounted || action == null) return;
+
+    switch (action) {
+      case 'take':
+        _takeOrder(table);
+        return;
+      case 'add':
+        await _startAddToTab(table);
+        return;
+      case 'pay':
+        await _startPay(table);
+        return;
+    }
+
+    final uuid = table.uuid;
+    if (uuid == null) return;
+    final notifier = ref.read(tableProvider.notifier);
+    final error = await switch (action) {
+      'seat' => notifier.seat(uuid),
+      'billout' => notifier.billOut(uuid),
+      'undo' => notifier.undoBillOut(uuid),
+      'left' => notifier.customersLeft(uuid),
+      _ => notifier.tableReady(uuid),
+    };
+    if (error != null) _toast(error);
   }
 
   /// View mode: crop to the tables' bounding box and scale down to fit.
@@ -452,9 +537,23 @@ class _TableWidgetState extends State<_TableWidget> {
   late double _x;
   late double _y;
 
+  /// Redraws the tile so the no-order warning turns red on time.
+  Timer? _tick;
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted && widget.table.visit == TableVisitState.seatedNoOrder) {
+        setState(() {});
+      }
+    });
     _x = widget.table.x;
     _y = widget.table.y;
   }
@@ -468,27 +567,52 @@ class _TableWidgetState extends State<_TableWidget> {
     }
   }
 
+  bool get _overdue =>
+      widget.table.visit == TableVisitState.seatedNoOrder &&
+      isSeatedNoOrderOverdue(
+        now: DateTime.now(),
+        seatedAt: widget.table.seatedAt!,
+      );
+
+  /// Null for a free table.
+  Color? get _stateColor => switch (widget.table.visit) {
+    TableVisitState.available => null,
+    TableVisitState.seatedNoOrder =>
+      _overdue ? AppColors.danger : Colors.orange,
+    TableVisitState.occupied => AppColors.danger,
+    TableVisitState.paidSeated => AppColors.success,
+    TableVisitState.cleaning => Colors.blueGrey,
+  };
+
   Color get _bgColor {
     if (widget.isSelected) return AppColors.primary;
-    if (widget.table.status == TableStatus.occupied) {
-      return AppColors.danger.withValues(alpha: 0.15);
-    }
-    return Colors.white;
+    return _stateColor?.withValues(alpha: _overdue ? 0.35 : 0.15) ??
+        Colors.white;
   }
 
   Color get _borderColor {
     if (widget.isSelected) return AppColors.primary;
-    if (widget.table.status == TableStatus.occupied) {
-      return AppColors.danger.withValues(alpha: 0.6);
-    }
-    return AppColors.divider;
+    return _stateColor?.withValues(alpha: 0.6) ?? AppColors.divider;
   }
 
   Color get _textColor {
     if (widget.isSelected) return Colors.white;
-    if (widget.table.status == TableStatus.occupied) return AppColors.danger;
-    return AppColors.textPrimary;
+    return _stateColor ?? AppColors.textPrimary;
   }
+
+  IconData get _icon => switch (widget.table.visit) {
+    TableVisitState.available => Icons.table_restaurant_outlined,
+    TableVisitState.cleaning => Icons.cleaning_services_outlined,
+    _ => Icons.people_outlined,
+  };
+
+  String get _label => switch (widget.table.visit) {
+    TableVisitState.available => widget.isSelected ? 'Selected' : 'Free',
+    TableVisitState.seatedNoOrder => 'No order',
+    TableVisitState.occupied => 'Busy',
+    TableVisitState.paidSeated => 'Paid',
+    TableVisitState.cleaning => 'Cleaning',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -517,9 +641,7 @@ class _TableWidgetState extends State<_TableWidget> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              widget.table.status == TableStatus.occupied
-                  ? Icons.people_outlined
-                  : Icons.table_restaurant_outlined,
+              _icon,
               size: 20,
               color: _textColor.withValues(alpha: 0.7),
             ),
@@ -536,11 +658,7 @@ class _TableWidgetState extends State<_TableWidget> {
             ),
             widget.statusBuilder?.call(widget.table) ??
                 Text(
-                  widget.table.status == TableStatus.occupied
-                      ? 'Busy'
-                      : widget.isSelected
-                      ? 'Selected'
-                      : 'Free',
+                  _label,
                   style: TextStyle(
                     fontSize: 9,
                     color: _textColor.withValues(alpha: 0.7),

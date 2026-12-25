@@ -866,8 +866,11 @@ class _VoidItemButton extends ConsumerWidget {
                   o.id != orderId &&
                   o.tableId == tid &&
                   o.holdsTable);
-          if (name != null && !others) {
-            ref.read(tableProvider.notifier).freeTable(name);
+          final billedOut = (ref.read(ordersStreamProvider).asData?.value ??
+                  const <Order>[])
+              .any((o) => o.id == orderId && o.billedOutAt != null);
+          if (name != null && !others && !billedOut) {
+            ref.read(tableProvider.notifier).releaseAfterVoid(name);
           }
         }
         if (result != null && context.mounted) {
@@ -1049,8 +1052,8 @@ class _VoidOrderButtonState extends ConsumerState<_VoidOrderButton> {
                   o.tableId == tableId &&
                   o.holdsTable,
             );
-        if (name != null && !others) {
-          ref.read(tableProvider.notifier).freeTable(name);
+        if (name != null && !others && widget.order.billedOutAt == null) {
+          ref.read(tableProvider.notifier).releaseAfterVoid(name);
         }
       }
 

@@ -47,6 +47,9 @@ String? releaseTableAfterPayment(
     ref.read(tableProvider.notifier).clearSelection();
     return name;
   }
+  // A billed-out bill is paid at the cashier. Its table has moved on and may
+  // already have new customers, so leave it alone.
+  if (paid.billedOutAt != null) return name;
   final uuid = ts.uuidForTable(name);
   final orders =
       ref.read(ordersStreamProvider).asData?.value ?? const <Order>[];
@@ -58,7 +61,7 @@ String? releaseTableAfterPayment(
             o.tableId == uuid &&
             o.holdsTable,
       );
-  if (!otherOpen) ref.read(tableProvider.notifier).freeTable(name);
+  if (!otherOpen) ref.read(tableProvider.notifier).releaseAfterPayment(name);
   return name;
 }
 

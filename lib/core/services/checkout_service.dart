@@ -288,7 +288,14 @@ class CheckoutService {
       if (isRestaurant && selectedTableName != null) {
         _ref
             .read(tableProvider.notifier)
-            .occupyTable(selectedTableName, order.id);
+            .occupyTable(
+              selectedTableName,
+              order.id,
+              seatAt:
+                  _ref.read(featureManagerProvider).isSamgyupMode
+                      ? null
+                      : order.createdAt,
+            );
       }
 
       if (!payNow) {

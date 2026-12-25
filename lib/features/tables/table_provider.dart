@@ -6,6 +6,7 @@ import '../../features/auth/auth_provider.dart';
 import 'package:flutter/foundation.dart';
 import '../../core/models/order.dart';
 import '../../core/services/local_db_service.dart';
+import 'table_state.dart';
 
 enum TableStatus { available, occupied, reserved }
 
@@ -14,6 +15,15 @@ class TableEntry {
   final String? uuid;
   final TableStatus status;
   final String? orderId;
+
+  /// When the current visit began. Null when nobody was seated.
+  final DateTime? seatedAt;
+
+  /// Set from Bill Out or Customers Left until Table Ready.
+  final DateTime? cleaningSince;
+
+  /// An order of this visit has been paid.
+  final bool paidSinceSeated;
   final double x;
   final double y;
   final double w;
@@ -24,6 +34,9 @@ class TableEntry {
     this.uuid,
     this.status = TableStatus.available,
     this.orderId,
+    this.seatedAt,
+    this.cleaningSince,
+    this.paidSinceSeated = false,
     this.x = 0,
     this.y = 0,
     this.w = 80,
@@ -32,13 +45,27 @@ class TableEntry {
 
   /// True when the table is not free for a new party. Use this for blocking
   /// checks, so a status added later cannot silently count as free.
-  bool get isBusy => status != TableStatus.available;
+  bool get isBusy => visit != TableVisitState.available;
+
+  /// What staff see. [status] only says whether there is live work.
+  TableVisitState get visit => deriveTableState(
+    TableFacts(
+      seatedAt: seatedAt,
+      cleaningSince: cleaningSince,
+      hasUnbilledOpenOrder: status != TableStatus.available,
+      hasPaidOrderSinceSeated: paidSinceSeated,
+    ),
+  );
 
   TableEntry copyWith({
     String? uuid,
     TableStatus? status,
     String? orderId,
     bool clearOrder = false,
+    DateTime? seatedAt,
+    DateTime? cleaningSince,
+    bool? paidSinceSeated,
+    bool clearVisit = false,
     double? x,
     double? y,
     double? w,
@@ -49,6 +76,11 @@ class TableEntry {
       uuid: uuid ?? this.uuid,
       status: status ?? this.status,
       orderId: clearOrder ? null : (orderId ?? this.orderId),
+      seatedAt: seatedAt ?? (clearVisit ? null : this.seatedAt),
+      cleaningSince:
+          cleaningSince ?? (clearVisit ? null : this.cleaningSince),
+      paidSinceSeated:
+          paidSinceSeated ?? (!clearVisit && this.paidSinceSeated),
       x: x ?? this.x,
       y: y ?? this.y,
       w: w ?? this.w,
@@ -212,6 +244,11 @@ class TableNotifier extends StateNotifier<TableState> {
           w: (meta['w'] as num?)?.toDouble() ?? 80,
           h: (meta['h'] as num?)?.toDouble() ?? 80,
           orderId: openOrder?['id'] as String?,
+          seatedAt: DateTime.tryParse(row['seated_at'] as String? ?? ''),
+          cleaningSince: DateTime.tryParse(
+            row['cleaning_since'] as String? ?? '',
+          ),
+          paidSinceSeated: row['paid_since_seated'] == true,
         );
       }).toList();
 
@@ -229,7 +266,10 @@ class TableNotifier extends StateNotifier<TableState> {
     try {
       final tableRows = await _client
           .from('restaurant_tables')
-          .select('id, table_number, is_occupied, metadata')
+          .select(
+            'id, table_number, is_occupied, metadata, '
+            'seated_at, cleaning_since',
+          )
           .eq('business_id', _businessId)
           .eq('is_active', true)
           .order('table_number')
@@ -255,6 +295,7 @@ class TableNotifier extends StateNotifier<TableState> {
             'orders': byTable[(t)['id']] ?? <Map<String, dynamic>>[],
           },
       ];
+      await _markPaidSinceSeated(rows);
       await local.setKv(key, rows);
       var loaded = await _overlayPendingOrders(_parseRows(rows as List), local);
       loaded = await _overlayOpenSessions(loaded, local);
@@ -276,6 +317,37 @@ class TableNotifier extends StateNotifier<TableState> {
         tables: _keepUnsavedLayout(tables),
         isLoading: false,
       );
+    }
+  }
+
+  /// Flags tables where an order of the current visit is already paid. Uses the
+  /// order's creation time, so no device clock is compared with the server's.
+  Future<void> _markPaidSinceSeated(List<Map<String, dynamic>> rows) async {
+    final seated = <String, DateTime>{};
+    for (final r in rows) {
+      final at = DateTime.tryParse(r['seated_at'] as String? ?? '');
+      if (at != null) seated[r['id'] as String] = at;
+    }
+    if (seated.isEmpty) return;
+    final earliest = seated.values.reduce((a, b) => a.isBefore(b) ? a : b);
+    final paid = await _client
+        .from('orders')
+        .select('table_id, created_at')
+        .eq('business_id', _businessId!)
+        .inFilter('table_id', seated.keys.toList())
+        .not('paid_at', 'is', null)
+        .neq('status', 'cancelled')
+        .gte('created_at', earliest.toUtc().toIso8601String())
+        .timeout(const Duration(seconds: 8));
+    final ids = <String>{
+      for (final o in paid as List)
+        if (!DateTime.parse(
+          o['created_at'] as String,
+        ).isBefore(seated[o['table_id']]!))
+          o['table_id'] as String,
+    };
+    for (final r in rows) {
+      r['paid_since_seated'] = ids.contains(r['id']);
     }
   }
 
@@ -362,6 +434,21 @@ class TableNotifier extends StateNotifier<TableState> {
         if (o.tableId == null || !o.holdsTable) continue;
         open.putIfAbsent(o.tableId!, () => o); // newest first
       }
+      // Payments taken offline also count towards the current visit.
+      tables = [
+        for (final t in tables)
+          if (t.seatedAt != null &&
+              orders.any(
+                (o) =>
+                    o.tableId == t.uuid &&
+                    o.paidAt != null &&
+                    o.status != OrderStatus.cancelled &&
+                    !o.createdAt.isBefore(t.seatedAt!),
+              ))
+            t.copyWith(paidSinceSeated: true)
+          else
+            t,
+      ];
       return [
         for (final t in tables)
           if (t.uuid != null && open.containsKey(t.uuid))
@@ -388,31 +475,149 @@ class TableNotifier extends StateNotifier<TableState> {
 
   void clearSelection() => state = state.copyWith(clearSelection: true);
 
-  void occupyTable(String name, String orderId) {
+  /// [seatAt] starts a visit for this order (not used in Samgyup mode, which
+  /// keeps its own sessions).
+  void occupyTable(String name, String orderId, {DateTime? seatAt}) {
     state = state.copyWith(
       tables: [
         for (final t in state.tables)
-          if (t.name == name)
+          if (t.name != name)
+            t
+          else if (seatAt == null)
             t.copyWith(status: TableStatus.occupied, orderId: orderId)
           else
-            t,
+            t.copyWith(
+              status: TableStatus.occupied,
+              orderId: orderId,
+              // A table still marked Cleaning starts a new visit.
+              clearVisit: t.cleaningSince != null,
+              seatedAt:
+                  t.cleaningSince != null ? seatAt : (t.seatedAt ?? seatAt),
+            ),
       ],
     );
     _updateOccupied(name, occupied: true);
+    final uuid = state.uuidForTable(name);
+    if (seatAt != null && uuid != null) {
+      unawaited(
+        _call('table_seat', {'p_table_id': uuid, 'p_order_id': orderId}),
+      );
+    }
   }
 
+  /// Manager reset: clears the table and any visit on it.
   void freeTable(String name) {
+    final uuid = state.uuidForTable(name);
     state = state.copyWith(
       tables: [
         for (final t in state.tables)
           if (t.name == name)
-            t.copyWith(status: TableStatus.available, clearOrder: true)
+            t.copyWith(
+              status: TableStatus.available,
+              clearOrder: true,
+              clearVisit: true,
+            )
           else
             t,
       ],
       clearSelection: state.selectedTableName == name,
     );
     _updateOccupied(name, occupied: false);
+    if (uuid != null) {
+      unawaited(_call('table_ready', {'p_table_id': uuid, 'p_force': true}));
+    }
+  }
+
+  TableEntry? _entry(String name) =>
+      state.tables.where((t) => t.name == name).firstOrNull;
+
+  /// Payment confirmed and nothing else open. A table with a visit stays Paid
+  /// until Customers Left; one without behaves as before and is freed.
+  void releaseAfterPayment(String name) {
+    final t = _entry(name);
+    if (t == null || (t.seatedAt == null && t.cleaningSince == null)) {
+      freeTable(name);
+      return;
+    }
+    state = state.copyWith(
+      tables: [
+        for (final e in state.tables)
+          if (e.name == name)
+            e.copyWith(
+              status: TableStatus.available,
+              clearOrder: true,
+              paidSinceSeated: true,
+            )
+          else
+            e,
+      ],
+      clearSelection: state.selectedTableName == name,
+    );
+    _scheduleReload();
+  }
+
+  /// A void left nothing open. Reset a visit that never paid anything (for
+  /// example the wrong table was picked); otherwise leave the table as it is.
+  void releaseAfterVoid(String name) {
+    final t = _entry(name);
+    if (t == null || (t.cleaningSince == null && !t.paidSinceSeated)) {
+      freeTable(name);
+    } else {
+      _scheduleReload();
+    }
+  }
+
+  // ── Table actions ──────────────────────────────────────────────────────────
+  // Each returns null on success, or a message to show. They need a connection.
+
+  Future<String?> seat(String uuid) => _action(
+    'table_seat',
+    uuid,
+    'This table can no longer be seated.',
+  );
+
+  Future<String?> billOut(String uuid) =>
+      _action('table_bill_out', uuid, 'There is no open bill to send.');
+
+  Future<String?> undoBillOut(String uuid) => _action(
+    'table_undo_bill_out',
+    uuid,
+    'Nothing to undo. The bill may already be paid.',
+  );
+
+  Future<String?> customersLeft(String uuid) => _action(
+    'table_customers_left',
+    uuid,
+    'The table has an open bill or was already cleared.',
+  );
+
+  Future<String?> tableReady(String uuid) =>
+      _action('table_ready', uuid, 'This table is already ready.');
+
+  Future<bool> _rpc(String fn, Map<String, dynamic> params) async =>
+      await _client
+          .rpc(fn, params: params)
+          .timeout(const Duration(seconds: 8)) ==
+      true;
+
+  Future<String?> _action(String fn, String uuid, String noChange) async {
+    try {
+      final changed = await _rpc(fn, {'p_table_id': uuid});
+      await _loadTables(silent: true, keepOnError: true);
+      return changed ? null : noChange;
+    } catch (e) {
+      debugPrint('[Tables] $fn failed: $e');
+      return 'Could not update the table. Check the internet connection.';
+    }
+  }
+
+  /// Best effort, for writes that follow a sale which already succeeded.
+  Future<void> _call(String fn, Map<String, dynamic> params) async {
+    try {
+      await _rpc(fn, params);
+    } catch (e) {
+      debugPrint('[Tables] $fn failed: $e');
+    }
   }
 
   void moveTable(String name, double x, double y) {
