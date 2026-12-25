@@ -18,6 +18,7 @@ import '../../core/providers/app_context_provider.dart';
 import '../../core/services/connectivity_service.dart';
 import '../../core/services/local_db_service.dart';
 import '../../core/services/samgyup_service.dart';
+import '../../core/utils/for_payment.dart';
 
 class FloorPlanView extends ConsumerStatefulWidget {
   /// Called when user taps a free table to select it
@@ -54,9 +55,27 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
     final tableState = ref.watch(tableProvider);
     final tables = tableState.tables;
     final selected = tableState.selectedTableName;
+    final bills =
+        widget.editMode || ref.watch(featureManagerProvider).isSamgyupMode
+            ? const <Order>[]
+            : forPaymentBills(
+              ref.watch(ordersStreamProvider).asData?.value ?? const <Order>[],
+            );
 
     return Column(
       children: [
+        if (bills.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _showForPayment(bills),
+                icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                label: Text('For payment (${bills.length})'),
+              ),
+            ),
+          ),
         if (widget.editMode && _dirty)
           Container(
             color: AppColors.warning.withValues(alpha: 0.1),
@@ -433,7 +452,60 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
       );
       return;
     }
-    final orderId = row['id'] as String;
+    await _openPayment(row['id'] as String, table: table);
+  }
+
+  String _billTable(Order bill) {
+    final id = bill.tableId;
+    final name =
+        id == null ? null : ref.read(tableProvider).tableNameForUuid(id);
+    return name == null ? 'No table' : tableLabel(name);
+  }
+
+  Future<void> _showForPayment(List<Order> bills) async {
+    final orderId = await showModalBottomSheet<String>(
+      context: context,
+      builder:
+          (ctx) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.all(14),
+                  child: Text(
+                    'For payment',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                for (final bill in bills)
+                  ListTile(
+                    leading: const Icon(Icons.receipt_long_outlined),
+                    title: Text(
+                      '${_billTable(bill)} · #${bill.displayNumber}',
+                    ),
+                    trailing: Text(
+                      '₱${bill.totalAmount.toStringAsFixed(2)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    onTap: () => Navigator.pop(ctx, bill.id),
+                  ),
+              ],
+            ),
+          ),
+    );
+    if (!mounted || orderId == null) return;
+    if (ref.read(cartProvider).isNotEmpty) {
+      _toast('Send or hold the current cart first.');
+      return;
+    }
+    await _openPayment(orderId);
+  }
+
+  /// Loads the bill into the cart and opens checkout. With no [table] (a bill
+  /// from the For Payment list) nothing is left selected, because the table
+  /// may already have new customers.
+  Future<void> _openPayment(String orderId, {TableEntry? table}) async {
     try {
       // Prefer the stream's copy: promo lines are already grouped there.
       Order? order =
@@ -456,7 +528,9 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
         orderDiscountType: DiscountType.fixed,
         tipAmount: order.tipAmount,
       );
-      if (ref.read(tableProvider).selectedTableName != table.name) {
+      if (table == null) {
+        ref.read(tableProvider.notifier).clearSelection();
+      } else if (ref.read(tableProvider).selectedTableName != table.name) {
         ref.read(tableProvider.notifier).selectTable(table.name);
       }
       if (!mounted) return;

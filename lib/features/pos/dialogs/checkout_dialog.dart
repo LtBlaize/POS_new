@@ -40,6 +40,13 @@ String? releaseTableAfterPayment(
 }) {
   final ts = ref.read(tableProvider);
   final name = ts.selectedTableName;
+  // A billed-out bill is paid at the cashier. Its table has moved on and may
+  // already have new customers, so leave every table alone. The receipt still
+  // names the table the bill came from.
+  if (paid.billedOutAt != null) {
+    final from = paid.tableId;
+    return from == null ? name : ts.tableNameForUuid(from);
+  }
   if (!isRestaurant || name == null) return name;
   if (keepTable) {
     // Prepayment: the table stays occupied. Only drop the cart selection so
@@ -47,9 +54,6 @@ String? releaseTableAfterPayment(
     ref.read(tableProvider.notifier).clearSelection();
     return name;
   }
-  // A billed-out bill is paid at the cashier. Its table has moved on and may
-  // already have new customers, so leave it alone.
-  if (paid.billedOutAt != null) return name;
   final uuid = ts.uuidForTable(name);
   final orders =
       ref.read(ordersStreamProvider).asData?.value ?? const <Order>[];

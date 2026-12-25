@@ -701,6 +701,18 @@ class _OrderCard extends ConsumerWidget {
                           ),
                         ),
                         const Spacer(),
+                        if (order.isOpenTicket && order.billedOutAt != null)
+                          const Padding(
+                            padding: EdgeInsets.only(right: 8),
+                            child: Text(
+                              'For payment',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.warning,
+                              ),
+                            ),
+                          ),
                         if (isPaid && order.paymentMethod != null)
                           Row(
                             mainAxisSize: MainAxisSize.min,
