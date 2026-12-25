@@ -271,6 +271,7 @@ class _FloorPlanViewState extends ConsumerState<FloorPlanView> {
             .select('id, order_number, total_amount')
             .eq('table_id', uuid)
             .isFilter('paid_at', null)
+            .isFilter('billed_out_at', null)
             .neq('status', 'cancelled')
             .order('created_at', ascending: false)
             .limit(1)

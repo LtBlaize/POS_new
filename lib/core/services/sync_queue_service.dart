@@ -5,6 +5,7 @@
 // key, updates stock and writes the inventory log in ONE transaction. A failed
 // log insert can no longer leave a stock change behind, so retries are safe.
 
+import '../utils/append_guard.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -814,16 +815,22 @@ class SyncQueueService {
       // (e.g. another device paid the tab while this one was offline).
       final cur = await _client
           .from('orders')
-          .select('paid_at, status')
+          .select('paid_at, status, billed_out_at')
           .eq('id', orderId)
           .maybeSingle();
-      if (cur != null &&
-          (cur['paid_at'] != null || cur['status'] == 'cancelled')) {
+      final refusal =
+          cur == null
+              ? null
+              : appendRefusal(
+                paid: cur['paid_at'] != null,
+                cancelled: cur['status'] == 'cancelled',
+                billedOut: cur['billed_out_at'] != null,
+              );
+      if (refusal != null) {
         throw SyncConflictException(
           '${fresh.length} item line(s) were added to this order after it '
-          'was already ${cur['paid_at'] != null ? 'paid' : 'cancelled'} on '
-          'another device, so they were not added. Charge them separately '
-          'and check stock.',
+          'was already $refusal on another device, so they were not added. '
+          'Charge them separately and check stock.',
         );
       }
       await _client.from('order_items').insert(fresh);

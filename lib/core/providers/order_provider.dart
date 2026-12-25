@@ -1,5 +1,6 @@
 import 'package:fluxpoint/core/services/app_info.dart';
 // lib/core/providers/order_provider.dart
+import '../utils/append_guard.dart';
 import '../utils/keyed_lock.dart';
 import '../utils/round_allocator.dart';
 import 'dart:async';
@@ -644,7 +645,7 @@ class OrderService {
     bool reopenForKitchen = false,
   }) async {
     _requireAccess();
-    var paid = false, cancelled = false, checked = false;
+    var paid = false, cancelled = false, billedOut = false, checked = false;
     var serverItemMax = 0, serverTicketMax = 0;
 
     final insertPending = await _local.isOrderPendingSync(orderId);
@@ -653,11 +654,12 @@ class OrderService {
         final cur =
             await _client
                 .from('orders')
-                .select('status, paid_at')
+                .select('status, paid_at, billed_out_at')
                 .eq('id', orderId)
                 .single();
         paid = cur['paid_at'] != null;
         cancelled = cur['status'] == 'cancelled';
+        billedOut = cur['billed_out_at'] != null;
         final r = await _client
             .from('order_items')
             .select('round')
@@ -685,10 +687,17 @@ class OrderService {
       if (info == null) throw Exception('Order not found on this device.');
       paid = info.paid;
       cancelled = info.cancelled;
+      billedOut = info.billedOut;
     }
 
-    if (paid) throw Exception('This order is already paid.');
-    if (cancelled) throw Exception('This order was cancelled.');
+    final refusal = appendRefusal(
+      paid: paid,
+      cancelled: cancelled,
+      billedOut: billedOut,
+    );
+    if (refusal != null) {
+      throw Exception('Cannot add items: this order was $refusal.');
+    }
 
     final round = nextRound(
       serverItemMax: serverItemMax,

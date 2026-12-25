@@ -1723,13 +1723,14 @@ class LocalDbService {
 
   // ── Add-to-tab support ──────────────────────────────────────────────────────
 
-  Future<({bool paid, bool cancelled, int maxRound})?> getOrderAppendInfo(
+  Future<({bool paid, bool cancelled, bool billedOut, int maxRound})?>
+  getOrderAppendInfo(
     String orderId,
   ) async {
     final d = await db;
     final o = await d.query(
       'orders',
-      columns: ['status', 'paid_at'],
+      columns: ['status', 'paid_at', 'billed_out_at'],
       where: 'id = ?',
       whereArgs: [orderId],
       limit: 1,
@@ -1742,6 +1743,7 @@ class LocalDbService {
     return (
       paid: o.first['paid_at'] != null,
       cancelled: o.first['status'] == 'cancelled',
+      billedOut: o.first['billed_out_at'] != null,
       maxRound: (r.first['m'] as int?) ?? 1,
     );
   }

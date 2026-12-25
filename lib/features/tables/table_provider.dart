@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../features/auth/auth_provider.dart';
@@ -101,12 +103,70 @@ class TableNotifier extends StateNotifier<TableState> {
   final SupabaseClient _client;
   final String? _businessId;
 
+  RealtimeChannel? _channel;
+  Timer? _reloadTimer;
+
+  /// Only the newest load may write its result, so a slow reload cannot
+  /// overwrite a newer one.
+  int _loadGen = 0;
+
+  /// Tables dragged but not yet saved; a reload must not snap them back.
+  bool _layoutDirty = false;
+
   TableNotifier({required SupabaseClient client, required String? businessId})
     : _client = client,
       _businessId = businessId,
       super(const TableState(tables: [], isLoading: true)) {
-    if (businessId != null) _loadTables();
+    if (businessId != null) {
+      _loadTables();
+      _subscribe(businessId);
+    }
   }
+
+  /// Reload when another device changes a table or an order.
+  void _subscribe(String businessId) {
+    try {
+      var channel = _client.channel('tables_$businessId');
+      for (final table in const ['restaurant_tables', 'orders']) {
+        channel = channel.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: table,
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'business_id',
+            value: businessId,
+          ),
+          callback: (_) => _scheduleReload(),
+        );
+      }
+      // Also reload on every (re)connect: events sent while away are lost.
+      _channel = channel.subscribe((status, _) {
+        if (status == RealtimeSubscribeStatus.subscribed) _scheduleReload();
+      });
+    } catch (e) {
+      debugPrint('[Tables] realtime subscribe failed: $e');
+    }
+  }
+
+  /// One order change fires several events; reload once after they settle.
+  void _scheduleReload() {
+    if (!mounted) return;
+    _reloadTimer?.cancel();
+    _reloadTimer = Timer(
+      const Duration(milliseconds: 500),
+      () => unawaited(_loadTables(silent: true, keepOnError: true)),
+    );
+  }
+
+  @override
+  void dispose() {
+    _reloadTimer?.cancel();
+    final channel = _channel;
+    if (channel != null) unawaited(_client.removeChannel(channel));
+    super.dispose();
+  }
+
   /// Soft-hides a table (is_active = false) so historical orders keep their
   /// reference. Returns null on success, or a message to show the user.
   Future<String?> deleteTable(String uuid) async {
@@ -155,11 +215,17 @@ class TableNotifier extends StateNotifier<TableState> {
         );
       }).toList();
 
-  Future<void> _loadTables() async {
-    if (_businessId == null) return;
+  /// [silent] skips the loading spinner. [keepOnError] keeps what is on screen
+  /// instead of falling back to the cache when a background reload fails.
+  Future<void> _loadTables({
+    bool silent = false,
+    bool keepOnError = false,
+  }) async {
+    if (_businessId == null || !mounted) return;
+    final gen = ++_loadGen;
     final local = LocalDbService();
     final key = 'tables:$_businessId';
-    state = state.copyWith(isLoading: true);
+    if (!silent) state = state.copyWith(isLoading: true);
     try {
       final tableRows = await _client
           .from('restaurant_tables')
@@ -171,7 +237,7 @@ class TableNotifier extends StateNotifier<TableState> {
       // Only open orders (uses your idx_orders_open_tickets index).
       final openRows = await _client
           .from('orders')
-          .select('id, status, paid_at, table_id')
+          .select('id, status, paid_at, billed_out_at, table_id')
           .eq('business_id', _businessId)
           .isFilter('paid_at', null)
           .neq('status', 'cancelled')
@@ -190,17 +256,66 @@ class TableNotifier extends StateNotifier<TableState> {
           },
       ];
       await local.setKv(key, rows);
+      var loaded = await _overlayPendingOrders(_parseRows(rows as List), local);
+      loaded = await _overlayOpenSessions(loaded, local);
+      if (!mounted || gen != _loadGen) return;
       state = state.copyWith(
-        tables: await _overlayOpenSessions(_parseRows(rows as List), local),
+        tables: _keepUnsavedLayout(loaded),
         isLoading: false,
       );
     } catch (e) {
-      debugPrint('[Tables] load failed, using cache: $e');
+      debugPrint('[Tables] load failed: $e');
+      // Nothing on screen yet: the cache is still better than a spinner.
+      if (keepOnError && !state.isLoading) return;
       final cached = await local.getKv(key);
       var tables = cached is List ? _parseRows(cached) : <TableEntry>[];
       tables = await _overlayLocalOccupancy(tables, local);
       tables = await _overlayOpenSessions(tables, local);
-      state = state.copyWith(tables: tables, isLoading: false);
+      if (!mounted || gen != _loadGen) return;
+      state = state.copyWith(
+        tables: _keepUnsavedLayout(tables),
+        isLoading: false,
+      );
+    }
+  }
+
+  List<TableEntry> _keepUnsavedLayout(List<TableEntry> loaded) {
+    if (!_layoutDirty) return loaded;
+    final current = {for (final t in state.tables) t.name: t};
+    return [
+      for (final t in loaded)
+        t.copyWith(x: current[t.name]?.x, y: current[t.name]?.y),
+    ];
+  }
+
+  /// Orders taken on this device that the server has not received yet still
+  /// hold their table.
+  Future<List<TableEntry>> _overlayPendingOrders(
+    List<TableEntry> tables,
+    LocalDbService local,
+  ) async {
+    try {
+      final d = await local.db;
+      final rows = await d.rawQuery(
+        'SELECT id, table_id FROM orders '
+        'WHERE table_id IS NOT NULL AND paid_at IS NULL '
+        "AND status != 'cancelled' AND billed_out_at IS NULL "
+        'AND id IN (SELECT record_id FROM sync_queue '
+        "WHERE status = 'pending')",
+      );
+      if (rows.isEmpty) return tables;
+      final byTable = <String, String>{
+        for (final r in rows) r['table_id'] as String: r['id'] as String,
+      };
+      return [
+        for (final t in tables)
+          if (!t.isBusy && byTable.containsKey(t.uuid))
+            t.copyWith(status: TableStatus.occupied, orderId: byTable[t.uuid])
+          else
+            t,
+      ];
+    } catch (_) {
+      return tables;
     }
   }
 
@@ -261,7 +376,7 @@ class TableNotifier extends StateNotifier<TableState> {
     }
   }
 
-  Future<void> refresh() => _loadTables();
+  Future<void> refresh() => _loadTables(silent: true);
 
   void selectTable(String name) {
     if (state.selectedTableName == name) {
@@ -301,6 +416,7 @@ class TableNotifier extends StateNotifier<TableState> {
   }
 
   void moveTable(String name, double x, double y) {
+    _layoutDirty = true;
     state = state.copyWith(
       tables: [
         for (final t in state.tables)
@@ -322,6 +438,7 @@ class TableNotifier extends StateNotifier<TableState> {
             .eq('id', t.uuid!);
       } catch (_) {}
     }
+    _layoutDirty = false;
   }
 
   Future<void> _updateOccupied(String name, {required bool occupied}) async {
